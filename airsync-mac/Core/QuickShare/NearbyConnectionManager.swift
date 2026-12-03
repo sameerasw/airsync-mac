@@ -171,7 +171,7 @@ struct EndpointInfo{
 
 
 public protocol MainAppDelegate{
-	func obtainUserConsent(for transfer:TransferMetadata, from device:RemoteDeviceInfo)
+	func obtainUserConsent(for transfer:TransferMetadata, from device:RemoteDeviceInfo, remoteHost:String?)
 	func incomingTransfer(id:String, didFinishWith error:Error?)
 	func incomingTransferProgress(id:String, progress:Double)
 	func transferDidComplete(id:String, urls:[URL])
@@ -271,7 +271,11 @@ public class NearbyConnectionManager : NSObject, NetServiceDelegate, InboundNear
 	
 	public func obtainUserConsent(for transfer: TransferMetadata, from device: RemoteDeviceInfo, connection: InboundNearbyConnection) {
 		guard let delegate=mainAppDelegate else {return}
-		delegate.obtainUserConsent(for: transfer, from: device)
+		var remoteHost:String?=nil
+		if case let .hostPort(host, _) = connection.connection.endpoint {
+			remoteHost = "\(host)"
+		}
+		delegate.obtainUserConsent(for: transfer, from: device, remoteHost: remoteHost)
 	}
 	
 	public func connectionWasTerminated(connection:InboundNearbyConnection, error:Error?){
