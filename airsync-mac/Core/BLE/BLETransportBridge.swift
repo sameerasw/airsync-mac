@@ -154,7 +154,7 @@ class BLETransportBridge {
     }
     
     private func handleClipboard(_ text: String) {
-        print("[ble] Received clipboard update: \(text.prefix(20))...")
+        print("[ble] Received clipboard update (\(text.count) chars)")
         DispatchQueue.main.async {
             // Update clipboard if sync enabled
             if AppState.shared.isClipboardSyncEnabled {
