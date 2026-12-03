@@ -822,7 +822,8 @@ extension WebSocketServer {
     private func handleClipboardUpdate(_ message: Message) {
         if let dict = message.data.value as? [String: Any],
            let text = dict["text"] as? String {
-            AppState.shared.updateClipboardFromAndroid(text)
+            let sensitive = (dict["sensitive"] as? Bool) ?? false
+            AppState.shared.updateClipboardFromAndroid(text, sensitive: sensitive)
         }
     }
 
