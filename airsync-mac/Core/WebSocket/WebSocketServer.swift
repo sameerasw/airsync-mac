@@ -37,18 +37,10 @@ class WebSocketServer: ObservableObject {
     internal let networkMonitorQueue = DispatchQueue(label: "com.airsync.networkmonitor", qos: .utility)
     internal let networkCheckInterval: TimeInterval = 10.0
     internal let lock = NSRecursiveLock()
-    internal let fileQueue = DispatchQueue(label: "com.airsync.fileio")
     private let jsonDecoder = JSONDecoder()
     
     internal var servers: [String: HttpServer] = [:]
     internal var isListeningOnAll = false
-
-    internal var incomingFiles: [String: IncomingFileIO] = [:]
-    internal var incomingFilesChecksum: [String: String] = [:]
-    internal var outgoingAcks: [String: Set<Int>] = [:]
-
-    internal let maxChunkRetries = 3
-    internal let ackWaitMs: UInt16 = 2000
 
     internal var lastKnownAdapters: [(name: String, address: String)] = []
     internal var lastLoggedSelectedAdapter: (name: String, address: String)? = nil
@@ -194,11 +186,7 @@ class WebSocketServer: ObservableObject {
                         }
                     }
 
-                    if message.type == .fileChunk || message.type == .fileChunkAck || message.type == .fileTransferComplete || message.type == .fileTransferInit {
-                         self.handleMessage(message, session: session)
-                    } else {
-                        DispatchQueue.main.async { self.handleMessage(message, session: session) }
-                    }
+                    DispatchQueue.main.async { self.handleMessage(message, session: session) }
                 } catch {
                     print("[websocket] JSON decode failed: \(error)")
                 }

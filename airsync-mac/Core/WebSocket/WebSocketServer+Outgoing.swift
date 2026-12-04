@@ -157,10 +157,6 @@ extension WebSocketServer {
         sendMessage(type: "refreshAdbPorts", data: [:])
     }
 
-    func sendTransferCancel(id: String) {
-        sendMessage(type: "fileTransferCancel", data: ["id": id])
-    }
-
     func toggleNotification(for package: String, to state: Bool) {
         guard var app = AppState.shared.androidApps[package] else { return }
         app.listening = state
@@ -172,11 +168,6 @@ extension WebSocketServer {
 
     func sendBrowseRequest(path: String, showHidden: Bool = false) {
         sendMessage(type: "browseLs", data: ["path": path, "showHidden": showHidden])
-    }
-
-    func sendPullRequest(path: String) {
-        let message = FileTransferProtocol.buildFilePull(path: path)
-        sendToFirstAvailable(message: message)
     }
 
     func dismissNotification(id: String) {
@@ -356,111 +347,5 @@ extension WebSocketServer {
         
         // Natively send programmatic control command over WebSocket / BLE sync channel
         sendMessage(type: "callControl", data: ["action": commandAction])
-    }
-
-    // MARK: - File Transfer (Mac -> Android)
-
-    /// Initiates a robust file transfer to the connected device.
-    /// Implements a sliding window protocol with checksum verification and retry logic for reliable delivery.
-    func sendFile(url: URL, chunkSize: Int = 64 * 1024, isClipboard: Bool = false) {
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
-            guard FileManager.default.fileExists(atPath: url.path) else { return }
-
-            let fileName = url.lastPathComponent
-            let mime = self.mimeType(for: url) ?? "application/octet-stream"
-            
-            guard let fileHandle = try? FileHandle(forReadingFrom: url) else { return }
-            
-            let totalSize: Int
-            do {
-                let attr = try FileManager.default.attributesOfItem(atPath: url.path)
-                totalSize = attr[.size] as? Int ?? 0
-            } catch { return }
-            
-            var hasher = SHA256()
-            let hashBuffer = 1024 * 1024
-            while true {
-                let data = fileHandle.readData(ofLength: hashBuffer)
-                if data.isEmpty { break }
-                hasher.update(data: data)
-            }
-            let checksum = hasher.finalize().compactMap { String(format: "%02x", $0) }.joined()
-            try? fileHandle.seek(toOffset: 0)
-
-            let transferId = UUID().uuidString
-
-            let initMessage = FileTransferProtocol.buildInit(id: transferId, name: fileName, size: Int64(totalSize), mime: mime, chunkSize: chunkSize, checksum: checksum, isClipboard: isClipboard)
-            self.sendToFirstAvailable(message: initMessage)
-
-            let windowSize = 8
-            let totalChunks = totalSize == 0 ? 1 : (totalSize + chunkSize - 1) / chunkSize
-            
-            self.lock.lock()
-            self.outgoingAcks[transferId] = []
-            self.lock.unlock()
-
-            var sentBuffer: [Int: (payload: String, attempts: Int, lastSent: Date)] = [:]
-            var nextIndexToSend = 0
-
-            var transferFailed = false
-            while !transferFailed {
-                self.lock.lock()
-                let acked = self.outgoingAcks[transferId] ?? []
-                self.lock.unlock()
-                
-                var baseIndex = 0
-                while acked.contains(baseIndex) {
-                    sentBuffer.removeValue(forKey: baseIndex)
-                    baseIndex += 1
-                }
-
-                let _ = min(baseIndex * chunkSize, totalSize)
-
-                if baseIndex >= totalChunks { break }
-
-                while nextIndexToSend < totalChunks && (nextIndexToSend - baseIndex) < windowSize {
-
-                    // sendChunkAt logic
-                    let offset = UInt64(nextIndexToSend * chunkSize)
-                    do {
-                        try fileHandle.seek(toOffset: offset)
-                        let chunk = fileHandle.readData(ofLength: chunkSize)
-                        let base64 = chunk.base64EncodedString()
-                        let chunkMessage = FileTransferProtocol.buildChunk(id: transferId, index: nextIndexToSend, base64Chunk: base64)
-                        self.sendToFirstAvailable(message: chunkMessage)
-                        sentBuffer[nextIndexToSend] = (payload: base64, attempts: 1, lastSent: Date())
-                    } catch {
-                        transferFailed = true
-                        break
-                    }
-                    nextIndexToSend += 1
-                }
-
-                let now = Date()
-                for (idx, entry) in sentBuffer {
-                    if acked.contains(idx) { continue }
-                    let elapsedMs = now.timeIntervalSince(entry.lastSent) * 1000.0
-                    if elapsedMs > Double(self.ackWaitMs) {
-                             print("[websocket] Multiple retries failed for chunk \(idx)")
-                        let chunkMessage = FileTransferProtocol.buildChunk(id: transferId, index: idx, base64Chunk: entry.payload)
-                        self.sendToFirstAvailable(message: chunkMessage)
-                        sentBuffer[idx] = (payload: entry.payload, attempts: entry.attempts + 1, lastSent: Date())
-                    }
-                }
-                usleep(20_000)
-            }
-
-            try? fileHandle.close()
-            
-            if !transferFailed {
-                let completeMessage = FileTransferProtocol.buildComplete(id: transferId, name: fileName, size: Int64(totalSize), checksum: checksum)
-                self.sendToFirstAvailable(message: completeMessage)
-            }
-            
-            self.lock.lock()
-            self.outgoingAcks.removeValue(forKey: transferId)
-            self.lock.unlock()
-        }
     }
 }

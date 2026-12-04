@@ -24,13 +24,6 @@ enum MessageType: String, Codable {
     case callProgress = "call_progress"
     case callControl
     case callControlResponse
-    // file transfer
-    case fileTransferInit
-    case fileChunk
-    case fileTransferComplete
-    case fileChunkAck
-    case transferVerified
-    case fileTransferCancel
     // wake up / quick connect
     case wakeUpRequest
     // sent by Android right before it closes the socket for a user-initiated disconnect
