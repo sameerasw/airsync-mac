@@ -178,9 +178,7 @@ struct TopSegmentView: View {
     private func sendClipboard() {
         let pasteboard = NSPasteboard.general
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL], let firstUrl = urls.first {
-            DispatchQueue.global(qos: .userInitiated).async {
-                WebSocketServer.shared.sendFile(url: firstUrl, isClipboard: true)
-            }
+            appState.quickShareToPhone([firstUrl])
         } else if let image = NSImage(pasteboard: pasteboard) {
             let tempDir = FileManager.default.temporaryDirectory
             let tempUrl = tempDir.appendingPathComponent("clipboard_image_\(Int(Date().timeIntervalSince1970)).png")
@@ -189,9 +187,7 @@ struct TopSegmentView: View {
                let pngData = bitmap.representation(using: .png, properties: [:]) {
                 do {
                     try pngData.write(to: tempUrl)
-                    DispatchQueue.global(qos: .userInitiated).async {
-                        WebSocketServer.shared.sendFile(url: tempUrl, isClipboard: true)
-                    }
+                    appState.quickShareToPhone([tempUrl])
                 } catch {
                     print("[MenubarView] Failed to save clipboard image: \(error)")
                 }
