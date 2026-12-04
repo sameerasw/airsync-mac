@@ -1520,15 +1520,12 @@ class AppState: ObservableObject {
     }
 
     func sendClipboardToAndroid(text: String) {
-        let message = """
-    {
-        "type": "clipboardUpdate",
-        "data": {
-            "text": "\(text.replacingOccurrences(of: "\"", with: "\\\""))"
+        // JSONSerialization escapes newlines, backslashes and control characters; hand-built JSON broke on multi-line text.
+        let payload: [String: Any] = ["type": "clipboardUpdate", "data": ["text": text]]
+        if let data = try? JSONSerialization.data(withJSONObject: payload),
+           let message = String(data: data, encoding: .utf8) {
+            WebSocketServer.shared.sendClipboardUpdate(message)
         }
-    }
-    """
-        WebSocketServer.shared.sendClipboardUpdate(message)
         
         // Also send via BLE
         BLETransportBridge.shared.sendClipboard(text)

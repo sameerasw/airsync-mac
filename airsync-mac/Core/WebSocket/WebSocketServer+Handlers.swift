@@ -871,16 +871,10 @@ extension WebSocketServer {
     // MARK: - Outgoing Responses
 
     private func sendMacMediaControlResponse(action: String, success: Bool) {
-        let message = """
-        {
-            "type": "macMediaControlResponse",
-            "data": {
-                "action": "\(action)",
-                "success": \(success)
-            }
+        let payload: [String: Any] = ["type": "macMediaControlResponse", "data": ["action": action, "success": success]]
+        if let data = try? JSONSerialization.data(withJSONObject: payload) {
+            sendDataToFirstAvailable(data)
         }
-        """
-        sendToFirstAvailable(message: message)
     }
 
     private func sendMacInfoResponse() {
