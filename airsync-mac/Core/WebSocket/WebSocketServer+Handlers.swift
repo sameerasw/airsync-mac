@@ -649,7 +649,13 @@ extension WebSocketServer {
     }
 
     private func handleBrowseData(_ message: Message) {
-        if let dict = message.data.value as? [String: Any],
+        // Error responses also include "items": [], so check for the error first.
+        if let error = (message.data.value as? [String: Any])?["error"] as? String {
+            DispatchQueue.main.async {
+                AppState.shared.browseError = error
+                AppState.shared.isBrowsingLoading = false
+            }
+        } else if let dict = message.data.value as? [String: Any],
            let path = dict["path"] as? String,
            let itemsArray = dict["items"] as? [[String: Any]] {
             
@@ -669,11 +675,6 @@ extension WebSocketServer {
                 AppState.shared.browsePath = path
                 AppState.shared.browseItems = items
                 AppState.shared.browseError = nil
-                AppState.shared.isBrowsingLoading = false
-            }
-        } else if let error = (message.data.value as? [String: Any])?["error"] as? String {
-            DispatchQueue.main.async {
-                AppState.shared.browseError = error
                 AppState.shared.isBrowsingLoading = false
             }
         }
