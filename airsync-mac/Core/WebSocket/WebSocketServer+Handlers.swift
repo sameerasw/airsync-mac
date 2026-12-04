@@ -715,7 +715,8 @@ extension WebSocketServer {
             case "media_next": MacRemoteManager.shared.simulateMediaKey(.next)
             case "media_prev": MacRemoteManager.shared.simulateMediaKey(.previous)
             case "mouse_move":
-                if let dx = dict["dx"] as? Double, let dy = dict["dy"] as? Double {
+                // Whole-number deltas (e.g. 3.0 sent as 3) decode as Int, so read them as NSNumber.
+                if let dx = (dict["dx"] as? NSNumber)?.doubleValue, let dy = (dict["dy"] as? NSNumber)?.doubleValue {
                     MacRemoteManager.shared.simulateMouseRelativeMove(dx: CGFloat(dx), dy: CGFloat(dy))
                 }
             case "mouse_click":
@@ -729,7 +730,8 @@ extension WebSocketServer {
                     MacRemoteManager.shared.simulateMouseClick(button: button, isDown: isDown)
                 }
             case "mouse_scroll":
-                if let dx = dict["dx"] as? Double, let dy = dict["dy"] as? Double {
+                // Whole-number deltas (e.g. 3.0 sent as 3) decode as Int, so read them as NSNumber.
+                if let dx = (dict["dx"] as? NSNumber)?.doubleValue, let dy = (dict["dy"] as? NSNumber)?.doubleValue {
                     MacRemoteManager.shared.simulateMouseScroll(dx: CGFloat(dx), dy: CGFloat(dy))
                 }
             case "lock_screen":
