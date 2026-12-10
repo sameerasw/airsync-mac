@@ -181,8 +181,17 @@ class MenuBarManager: NSObject {
             let buttonFrame = button.window?.frame ?? .zero
             let panelFrame = panel.frame
             
-            let x = buttonFrame.origin.x + (buttonFrame.width / 2) - (panelFrame.width / 2)
+            var x = buttonFrame.origin.x + (buttonFrame.width / 2) - (panelFrame.width / 2)
             let y = buttonFrame.origin.y - panelFrame.height - 5
+
+            // Centering under a status item near the screen edge pushes the panel off screen
+            if let visibleFrame = button.window?.screen?.visibleFrame {
+                // MenubarView pads its content by 24 pt on each side, transparent, so the
+                // panel frame may overhang the screen by that much and still leave 8 pt.
+                let transparentPadding: CGFloat = 24
+                let margin: CGFloat = 8 - transparentPadding
+                x = min(max(x, visibleFrame.minX + margin), visibleFrame.maxX - panelFrame.width - margin)
+            }
             
             panel.setFrameOrigin(NSPoint(x: x, y: y))
             
