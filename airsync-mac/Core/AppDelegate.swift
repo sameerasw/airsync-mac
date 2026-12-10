@@ -25,6 +25,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebSocketServer.shared.stop()
     }
 
+    func applicationWillFinishLaunching(_ notification: Foundation.Notification) {
+        // Info.plist launches the app as .regular and updateDockIconVisibility() switches to
+        // .accessory only asynchronously after launch. Set it before launch completes so a
+        // Dock-less app never starts out as a regular (Dock + Cmd-Tab) app.
+        if AppState.shared.hideDockIcon {
+            NSApp.setActivationPolicy(.accessory)
+        }
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(anyWindowWillClose(_:)),
+            name: NSWindow.willCloseNotification,
+            object: nil
+        )
+    }
+
     func applicationDidFinishLaunching(_ notification: Foundation.Notification) {
         CrashManager.shared.install()
         CrashManager.shared.checkAndNotify(mode: AppState.shared.crashReportingMode)
@@ -105,13 +121,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension AppDelegate: NSWindowDelegate {
-    func windowWillClose(_ notification: Foundation.Notification) {
-        if let window = (notification as NSNotification).object as? NSWindow,
-           window === mainWindow {
-            DispatchQueue.main.async {
-                if AppState.shared.hideDockIcon {
-                    NSApp.setActivationPolicy(.accessory)
-                }
+    // Any window, not just mainWindow: Mirror, Quick Share and Call windows can be the last one too.
+    @objc private func anyWindowWillClose(_ notification: Foundation.Notification) {
+        guard let closingWindow = notification.object as? NSWindow, closingWindow.canBecomeMain else { return }
+        DispatchQueue.main.async {
+            guard AppState.shared.hideDockIcon else { return }
+            NSApp.setActivationPolicy(.accessory)
+            let hasOtherAppWindow = NSApp.windows.contains { $0 !== closingWindow && $0.isVisible && $0.canBecomeMain }
+            // A Dock-less app stays the active app after its last window closes, with nothing
+            // to show, which is what Cmd-Tab keeps offering. Hiding hands focus to the next app
+            // (NSApp.deactivate() does not); showing any window or the menu bar panel unhides it.
+            if !hasOtherAppWindow && NSApp.isActive {
+                NSApp.hide(nil)
             }
         }
     }
