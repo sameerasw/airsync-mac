@@ -38,13 +38,22 @@ final class ScrcpyServerManager {
     private var activeDevice: (adbPath: String, serial: String)?
     private var audioSocket: ScrcpyAudioSocket?
     private var isScreenOff = false
+    private var blanksAutomatically = false
+    private var isAutoBlankPaused = false
+    private var isBlanked = false
+
+    private var wantsBlank: Bool {
+        blanksAutomatically && !isAutoBlankPaused ? !AppState.shared.isAndroidLocked : isScreenOff
+    }
 
     func startMirroringSession(appState: AppState, streamClient: ScrcpyStreamClient, desktopMode: Bool = false, onState: @escaping (ScrcpySessionState) -> Void) -> UUID {
         teardown(streamClient: streamClient)
 
         let session = UUID()
         currentSession = session
-        isScreenOff = UserDefaults.standard.turnScreenOff
+        blanksAutomatically = UserDefaults.standard.turnScreenOff
+        isAutoBlankPaused = false
+        isScreenOff = false
         sessionTask = Task {
             await run(session: session, appState: appState, streamClient: streamClient, desktopMode: desktopMode, onState: onState)
         }
@@ -75,7 +84,22 @@ final class ScrcpyServerManager {
 
     func setScreenOff(_ off: Bool) {
         guard currentSession != nil else { return }
+        if off {
+            isAutoBlankPaused = false
+        } else if !AppState.shared.isAndroidLocked {
+            isAutoBlankPaused = true
+        }
         isScreenOff = off
+        blank(off)
+    }
+
+    func phoneLockChanged() {
+        guard activeDevice != nil, blanksAutomatically, !isAutoBlankPaused, wantsBlank != isBlanked else { return }
+        blank(wantsBlank)
+    }
+
+    private func blank(_ off: Bool) {
+        isBlanked = off
         ScrcpyControlClient.shared.setDisplayPower(on: !off)
     }
 
@@ -217,8 +241,9 @@ final class ScrcpyServerManager {
         if UserDefaults.standard.directKeyInput {
             ScrcpyControlClient.shared.createKeyboard()
         }
-        if isScreenOff {
-            ScrcpyControlClient.shared.setDisplayPower(on: false)
+        isBlanked = false
+        if wantsBlank {
+            blank(true)
         }
         activeDevice = (adbPath, target.serial)
         return ended

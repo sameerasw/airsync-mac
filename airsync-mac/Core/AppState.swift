@@ -228,7 +228,9 @@ class AppState: ObservableObject {
         ScreenLockMonitor.shared.start()
     }
 
-    @Published var isAndroidLocked: Bool = false
+    @Published var isAndroidLocked: Bool = false {
+        didSet { ScrcpyServerManager.shared.phoneLockChanged() }
+    }
 
     @Published var minAndroidVersion = Bundle.main.infoDictionary?["AndroidVersion"] as? String ?? "2.0.0"
 
