@@ -132,6 +132,7 @@
   "settings.mirroring.swapCmdCtrl": "Swap ⌘ and ⌃ (macOS familiar)",
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "Stare blocată",
+  "mirror.locked.unlockPhone": "Deblocați telefonul",
   "quickshare.copy": "Copy to clipboard",
   "settings.menubar.showInMenubar": "Show in menubar",
   "settings.menubar.showInMenubar.disabledInfo": "Menu bar item cannot be hidden when Dock icon is hidden to keep AirSync accessible.",

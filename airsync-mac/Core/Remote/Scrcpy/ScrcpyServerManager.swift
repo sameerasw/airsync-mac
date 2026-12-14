@@ -79,6 +79,13 @@ final class ScrcpyServerManager {
         ScrcpyControlClient.shared.setDisplayPower(on: !off)
     }
 
+    func unlockDevice() {
+        guard let device = activeDevice else { return }
+        Task {
+            _ = try? await runADB(device.adbPath, ["-s", device.serial, "shell", "input keyevent KEYCODE_WAKEUP KEYCODE_MENU"])
+        }
+    }
+
     func importFiles(_ urls: [URL], streamClient: ScrcpyStreamClient) {
         guard let device = activeDevice else { return }
         Task {

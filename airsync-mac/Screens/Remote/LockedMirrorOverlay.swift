@@ -20,7 +20,10 @@ struct LockedMirrorOverlay: View {
             if isCovering {
                 cover
                     .contentShape(Rectangle())
-                    .onTapGesture { isRevealed = true }
+                    .onTapGesture {
+                        ScrcpyServerManager.shared.unlockDevice()
+                        isRevealed = true
+                    }
                     .transition(.opacity)
             }
         }
@@ -51,9 +54,27 @@ struct LockedMirrorOverlay: View {
                     .clipped()
             }
 
-            Image(systemName: "lock.fill")
-                .font(.system(size: 36, weight: .semibold))
+            GeometryReader { geometry in
+                VStack(spacing: 16) {
+                    TimeView()
+                        .frame(height: geometry.size.height / 2)
+
+                    Spacer()
+
+                    Text(L("mirror.locked.unlockPhone"))
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .multilineTextAlignment(.center)
+                        .opacity(0.8)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 32)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 36, weight: .semibold))
+                }
                 .foregroundStyle(.white)
+            }
         }
     }
 }
