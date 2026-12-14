@@ -133,6 +133,7 @@
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "Заблокований стан",
   "mirror.locked.unlockPhone": "Розблокуйте телефон",
+  "settings.mirroring.alwaysOnTop": "Завжди зверху",
   "settings.mirroring.hoverInteractions": "Взаємодія при наведенні",
   "settings.mirroring.sensitivity": "Чутливість",
   "settings.mirroring.sensitivity.edge": "Край",

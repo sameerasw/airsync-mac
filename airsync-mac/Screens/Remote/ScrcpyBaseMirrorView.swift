@@ -34,6 +34,7 @@ struct ScrcpyBaseMirrorView: View {
     @State private var sideController = SideControlWindowController()
     @StateObject private var dock = MirrorDockController()
     @AppStorage("showMirrorControls") private var showMirrorControls = true
+    @AppStorage(MirrorDockController.alwaysOnTopKey) private var mirrorAlwaysOnTop = false
 
     private var safeRatio: CGFloat {
         if streamClient.videoWidth > 0 && streamClient.videoHeight > 0 {
@@ -207,6 +208,10 @@ struct ScrcpyBaseMirrorView: View {
         .onChange(of: showMirrorControls) { _, _ in
             updateNavbarVisibility()
         }
+        .onChange(of: mirrorAlwaysOnTop) { _, _ in
+            dock.updateLevel()
+            updateNavbarVisibility()
+        }
         .onChange(of: dock.dockedEdge) { _, edge in
             if edge != nil { isHovering = false }
             updateNavbarVisibility()
@@ -312,7 +317,9 @@ struct ScrcpyBaseMirrorView: View {
         window.titleVisibility = NSWindow.TitleVisibility.hidden
         window.isMovableByWindowBackground = false
         window.isRestorable = false
-        window.level = UserDefaults.standard.scrcpyOnTop ? .floating : .normal
+        if desktopMode {
+            window.level = UserDefaults.standard.scrcpyOnTop ? .floating : .normal
+        }
         if !desktopMode && UserDefaults.standard.manualPosition {
             applyManualPosition(to: window)
         }
@@ -328,7 +335,10 @@ struct ScrcpyBaseMirrorView: View {
             window.contentAspectRatio = NSSize(width: CGFloat(streamClient.videoWidth), height: CGFloat(streamClient.videoHeight))
         }
 
-        if !desktopMode { dock.attach(to: window) }
+        if !desktopMode {
+            dock.attach(to: window)
+            dock.onSettled = { updateNavbarVisibility() }
+        }
         observeWindow(window)
         self.isWindowActive = window.isKeyWindow
     }
@@ -438,7 +448,8 @@ struct ScrcpyBaseMirrorView: View {
 
     private func updateNavbarVisibility() {
         guard let window = currentWindow else { return }
-        if isWindowActive && isMirroring && showMirrorControls && dock.dockedEdge == nil {
+        let isActive = isWindowActive && window.isKeyWindow && NSApp.isActive
+        if isActive && isMirroring && showMirrorControls && dock.dockedEdge == nil && !dock.isMoving {
             navbarController.show(parent: window, isMirroring: isMirroring)
             sideController.show(parent: window, isMirroring: isMirroring)
         } else {

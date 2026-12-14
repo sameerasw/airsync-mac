@@ -133,6 +133,7 @@
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "Låst läge",
   "mirror.locked.unlockPhone": "Lås upp telefonen",
+  "settings.mirroring.alwaysOnTop": "Alltid överst",
   "settings.mirroring.hoverInteractions": "Hovringsinteraktioner",
   "settings.mirroring.sensitivity": "Känslighet",
   "settings.mirroring.sensitivity.edge": "Kant",

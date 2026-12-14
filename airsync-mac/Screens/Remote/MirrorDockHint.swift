@@ -112,8 +112,8 @@ struct MirrorDockHintView: View {
                     )
                 )
 
-                Image(systemName: edge == .left ? "chevron.compact.right" : "chevron.compact.left")
-                    .font(.system(size: 20, weight: .bold))
+                Image(systemName: "iphone")
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white.opacity(Double(progress) * 0.9))
                     .position(x: edge == .left ? progress * 22 : geometry.size.width - progress * 22, y: center)
             }

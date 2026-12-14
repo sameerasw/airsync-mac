@@ -133,6 +133,7 @@
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "Kilitli durum",
   "mirror.locked.unlockPhone": "Telefonunuzun kilidini açın",
+  "settings.mirroring.alwaysOnTop": "Her zaman üstte",
   "settings.mirroring.hoverInteractions": "Üzerine gelme etkileşimleri",
   "settings.mirroring.sensitivity": "Hassasiyet",
   "settings.mirroring.sensitivity.edge": "Kenar",

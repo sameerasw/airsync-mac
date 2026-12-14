@@ -133,6 +133,7 @@
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "Lukittu tila",
   "mirror.locked.unlockPhone": "Avaa puhelimesi lukitus",
+  "settings.mirroring.alwaysOnTop": "Aina päällimmäisenä",
   "settings.mirroring.hoverInteractions": "Osoitintoiminnot",
   "settings.mirroring.sensitivity": "Herkkyys",
   "settings.mirroring.sensitivity.edge": "Reuna",

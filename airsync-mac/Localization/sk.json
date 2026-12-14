@@ -133,6 +133,7 @@
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "Uzamknutý stav",
   "mirror.locked.unlockPhone": "Odomknite telefón",
+  "settings.mirroring.alwaysOnTop": "Vždy navrchu",
   "settings.mirroring.hoverInteractions": "Interakcie po ukázaní",
   "settings.mirroring.sensitivity": "Citlivosť",
   "settings.mirroring.sensitivity.edge": "Okraj",

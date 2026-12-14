@@ -12,11 +12,14 @@ final class MirrorDockController: ObservableObject {
 
     @Published private(set) var dockedEdge: Edge?
     private(set) var isDragging = false
+    var onSettled: (() -> Void)?
+    var isMoving: Bool { animationCount > 0 }
 
     static let hoverInteractionsKey = "mirrorDockHoverInteractions"
     static let sensitivityKey = "mirrorDockSensitivity"
 
     static let hoverHintKey = "mirrorDockHoverHint"
+    static let alwaysOnTopKey = "mirrorAlwaysOnTop"
 
     enum Sensitivity: String, CaseIterable { case edge, pressure }
 
@@ -39,7 +42,6 @@ final class MirrorDockController: ObservableObject {
     private var samples: [(time: TimeInterval, location: NSPoint)] = []
     private var pendingRedock: DispatchWorkItem?
     private var screenObserver: NSObjectProtocol?
-    private var levelBeforeDock: NSWindow.Level = .normal
     private var peek = Peek.hidden
     private var animationCount = 0
     private var dockScreen: NSScreen?
@@ -68,8 +70,7 @@ final class MirrorDockController: ObservableObject {
 
     func attach(to window: NSWindow) {
         self.window = window
-        levelBeforeDock = window.level
-        if hoverInteractions { window.level = .floating }
+        updateLevel()
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
         }
@@ -78,9 +79,15 @@ final class MirrorDockController: ObservableObject {
         }
     }
 
+    func updateLevel() {
+        let isOnTop = UserDefaults.standard.bool(forKey: Self.alwaysOnTopKey) || dockedEdge != nil || isHoverRevealed
+        window?.level = isOnTop ? .floating : .normal
+    }
+
     func dragBegan(at location: NSPoint, time: TimeInterval) {
         guard let window, dockedEdge == nil else { return }
         isHoverRevealed = false
+        updateLevel()
         previousApp = nil
         previousKeyWindow = nil
         stopTracking()
@@ -141,7 +148,7 @@ final class MirrorDockController: ObservableObject {
         isHoverRevealed = byHover
         if !byHover { stopTracking() }
         hint.hide()
-        window.level = byHover || hoverInteractions ? .floating : levelBeforeDock
+        updateLevel()
         window.hasShadow = true
 
         var frame = window.frame
@@ -351,6 +358,7 @@ final class MirrorDockController: ObservableObject {
         reveal(animated: false)
         stopTracking()
         isHoverRevealed = false
+        updateLevel()
         homeEdge = nil
         previousApp = nil
         previousKeyWindow = nil
@@ -367,9 +375,7 @@ final class MirrorDockController: ObservableObject {
 
     private func dock(_ edge: Edge) {
         guard let window, let screen = isHoverRevealed ? dockScreen : screen(for: window), !hasNeighbour(of: screen, on: edge) else { return }
-        if !isHoverRevealed && !hoverInteractions { levelBeforeDock = window.level }
         dockScreen = screen
-        window.level = .floating
         window.makeFirstResponder(nil)
         homeEdge = edge
         dockedEdge = edge
@@ -377,6 +383,7 @@ final class MirrorDockController: ObservableObject {
         pressure = 0
         isArmed = false
         isHoverRevealed = false
+        updateLevel()
         leftAreaAt = nil
         window.hasShadow = false
         move(to: dockedFrame(for: edge), animated: true)
@@ -412,7 +419,11 @@ final class MirrorDockController: ObservableObject {
             window.animator().setFrame(frame, display: true)
             window.animator().alphaValue = isHidden ? 0 : 1
         }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated { self?.animationCount -= 1 }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.animationCount -= 1
+                if self.animationCount == 0 { self.onSettled?() }
+            }
         })
     }
 
@@ -443,8 +454,8 @@ struct MirrorDockHandle: View {
 
             DockHandleArea(dock: dock)
 
-            Image(systemName: edge == .left ? "chevron.compact.right" : "chevron.compact.left")
-                .font(.system(size: 26, weight: .bold))
+            Image(systemName: "iphone")
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 24)
                 .frame(maxHeight: .infinity)

@@ -133,6 +133,7 @@
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "מצב נעול",
   "mirror.locked.unlockPhone": "יש לבטל את נעילת הטלפון",
+  "settings.mirroring.alwaysOnTop": "תמיד למעלה",
   "settings.mirroring.hoverInteractions": "אינטראקציות בריחוף",
   "settings.mirroring.sensitivity": "רגישות",
   "settings.mirroring.sensitivity.edge": "קצה",

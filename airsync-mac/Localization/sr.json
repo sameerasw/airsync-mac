@@ -133,6 +133,7 @@
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "Закључано стање",
   "mirror.locked.unlockPhone": "Откључајте телефон",
+  "settings.mirroring.alwaysOnTop": "Увек на врху",
   "settings.mirroring.hoverInteractions": "Интеракције при преласку",
   "settings.mirroring.sensitivity": "Осетљивост",
   "settings.mirroring.sensitivity.edge": "Ивица",

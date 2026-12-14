@@ -133,6 +133,7 @@
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "Estado bloqueado",
   "mirror.locked.unlockPhone": "Desbloquea tu teléfono",
+  "settings.mirroring.alwaysOnTop": "Siempre visible",
   "settings.mirroring.hoverInteractions": "Interacciones al pasar el cursor",
   "settings.mirroring.sensitivity": "Sensibilidad",
   "settings.mirroring.sensitivity.edge": "Borde",

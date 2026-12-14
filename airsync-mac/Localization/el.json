@@ -133,6 +133,7 @@
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "Κατάσταση κλειδώματος",
   "mirror.locked.unlockPhone": "Ξεκλειδώστε το τηλέφωνό σας",
+  "settings.mirroring.alwaysOnTop": "Πάντα σε πρώτο πλάνο",
   "settings.mirroring.hoverInteractions": "Αλληλεπιδράσεις με κατάδειξη",
   "settings.mirroring.sensitivity": "Ευαισθησία",
   "settings.mirroring.sensitivity.edge": "Άκρη",

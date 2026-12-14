@@ -33,6 +33,7 @@ struct MirroringSettingsView: View {
     @AppStorage(MirrorDockController.hoverInteractionsKey) private var dockHoverInteractions = false
     @AppStorage(MirrorDockController.sensitivityKey) private var dockSensitivity = MirrorDockController.Sensitivity.edge
     @AppStorage(MirrorDockController.hoverHintKey) private var dockHoverHint = false
+    @AppStorage(MirrorDockController.alwaysOnTopKey) private var mirrorAlwaysOnTop = false
 
     var body: some View {
         ScrollView {
@@ -76,6 +77,12 @@ struct MirroringSettingsView: View {
                     name: L("settings.mirroring.lockedState"),
                     icon: "lock.iphone",
                     isOn: $showMirrorLockedState
+                )
+
+                SettingsToggleView(
+                    name: L("settings.mirroring.alwaysOnTop"),
+                    icon: "pin",
+                    isOn: $mirrorAlwaysOnTop
                 )
 
                 SettingsToggleView(

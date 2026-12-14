@@ -133,6 +133,7 @@
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "锁定状态",
   "mirror.locked.unlockPhone": "请解锁手机",
+  "settings.mirroring.alwaysOnTop": "始终置顶",
   "settings.mirroring.hoverInteractions": "悬停交互",
   "settings.mirroring.sensitivity": "灵敏度",
   "settings.mirroring.sensitivity.edge": "边缘",

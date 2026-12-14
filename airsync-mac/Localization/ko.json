@@ -133,6 +133,7 @@
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "잠금 상태",
   "mirror.locked.unlockPhone": "휴대전화 잠금을 해제하세요",
+  "settings.mirroring.alwaysOnTop": "항상 위에",
   "settings.mirroring.hoverInteractions": "마우스오버 상호작용",
   "settings.mirroring.sensitivity": "감도",
   "settings.mirroring.sensitivity.edge": "가장자리",

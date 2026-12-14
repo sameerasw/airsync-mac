@@ -133,6 +133,7 @@
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
   "settings.mirroring.lockedState": "लॉक स्थिति",
   "mirror.locked.unlockPhone": "अपना फ़ोन अनलॉक करें",
+  "settings.mirroring.alwaysOnTop": "हमेशा सबसे ऊपर",
   "settings.mirroring.hoverInteractions": "होवर इंटरैक्शन",
   "settings.mirroring.sensitivity": "संवेदनशीलता",
   "settings.mirroring.sensitivity.edge": "किनारा",
