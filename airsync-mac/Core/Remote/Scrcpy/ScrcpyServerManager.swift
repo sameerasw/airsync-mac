@@ -7,265 +7,231 @@
 
 import Foundation
 
-class ScrcpyServerManager: NSObject {
+enum ScrcpySessionState {
+    case connecting
+    case streaming
+    case failed(String)
+}
+
+private nonisolated struct ScrcpyError: LocalizedError {
+    let message: String
+    var canRetry = true
+    var errorDescription: String? { message }
+}
+
+private struct ScrcpyTarget {
+    let serial: String
+    let isWireless: Bool
+}
+
+final class ScrcpyServerManager {
     static let shared = ScrcpyServerManager()
-    
-    private let serverLocalPath = Bundle.main.path(forResource: "scrcpy-server", ofType: nil) ?? "/Users/sameerasandakelum/GIT/airsync-mac/scrcpy-server"
+
+    private let serverLocalPath = Bundle.main.path(forResource: "scrcpy-server", ofType: nil)
     private let serverRemotePath = "/data/local/tmp/scrcpy-server"
-    private let serverPort: Int = 1234
-    
-    private var adbProcess: Process?
-    
-    func startServer(serial: String, desktopMode: Bool = false, completion: @escaping (Bool) -> Void) {
-        let adbPath = ADBConnector.findExecutable(named: "adb", fallbackPaths: ADBConnector.possibleADBPaths) ?? "/opt/homebrew/bin/adb"
-        
-        // Step 0: Cleanup previous instances and port forwards
-        print("[ScrcpyServerManager] Cleaning up previous sessions...")
-        
-        // Remove port forward on Mac
-        let cleanupPort = Process()
-        cleanupPort.executableURL = URL(fileURLWithPath: adbPath)
-        cleanupPort.arguments = ["-s", serial, "forward", "--remove", "tcp:\(serverPort)"]
-        try? cleanupPort.run()
-        cleanupPort.waitUntilExit()
-        
-        // Kill existing server process on device
-        let killProcess = Process()
-        killProcess.executableURL = URL(fileURLWithPath: adbPath)
-        killProcess.arguments = ["-s", serial, "shell", "pkill -f com.genymobile.scrcpy.Server || true"]
-        try? killProcess.run()
-        killProcess.waitUntilExit()
-        
-        // Step 1: Push the server
-        pushServer(serial: serial) { success in
-            guard success else {
-                completion(false)
+    private let serverVersion = "4.1"
+    private let maxRetries = 3
+
+    private var currentSession: UUID?
+    private var sessionTask: Task<Void, Never>?
+    private var cleanup: (() -> Void)?
+
+    func startMirroringSession(appState: AppState, streamClient: ScrcpyStreamClient, desktopMode: Bool = false, onState: @escaping (ScrcpySessionState) -> Void) -> UUID {
+        teardown(streamClient: streamClient)
+
+        let session = UUID()
+        currentSession = session
+        sessionTask = Task {
+            await run(session: session, appState: appState, streamClient: streamClient, desktopMode: desktopMode, onState: onState)
+        }
+        return session
+    }
+
+    func stopMirroringSession(_ session: UUID?, streamClient: ScrcpyStreamClient) {
+        guard let session, session == currentSession else { return }
+        teardown(streamClient: streamClient)
+    }
+
+    private func teardown(streamClient: ScrcpyStreamClient) {
+        currentSession = nil
+        sessionTask?.cancel()
+        sessionTask = nil
+        streamClient.disconnect()
+        ScrcpyControlClient.shared.disconnect()
+        cleanup?()
+        cleanup = nil
+    }
+
+    private func run(session: UUID, appState: AppState, streamClient: ScrcpyStreamClient, desktopMode: Bool, onState: @escaping (ScrcpySessionState) -> Void) async {
+        var retries = 0
+
+        while session == currentSession {
+            onState(.connecting)
+            var failure = ScrcpyError(message: "Connection to the device was lost.")
+
+            do {
+                let ended = try await connect(session: session, appState: appState, streamClient: streamClient, desktopMode: desktopMode)
+                guard session == currentSession else { return }
+                onState(.streaming)
+
+                let startedAt = Date()
+                for await _ in ended {}
+                if Date().timeIntervalSince(startedAt) > 20 { retries = 0 }
+            } catch let error as ScrcpyError {
+                failure = error
+            } catch {
+                failure = ScrcpyError(message: error.localizedDescription)
+            }
+
+            guard session == currentSession else { return }
+            print("[ScrcpyServerManager] Session interrupted: \(failure.message)")
+            streamClient.disconnect()
+            ScrcpyControlClient.shared.disconnect()
+            cleanup?()
+            cleanup = nil
+
+            guard failure.canRetry, retries < maxRetries else {
+                onState(.failed(failure.message))
                 return
             }
-            
-            // Step 2: Forward port
-            self.forwardPort(serial: serial) { success in
-                guard success else {
-                    completion(false)
-                    return
-                }
-                
-                // Step 3: Launch server
-                self.launchServer(serial: serial, desktopMode: desktopMode, completion: completion)
+            retries += 1
+            try? await Task.sleep(for: .seconds(retries))
+        }
+    }
+
+    private func connect(session: UUID, appState: AppState, streamClient: ScrcpyStreamClient, desktopMode: Bool) async throws -> AsyncStream<Void> {
+        guard let serverLocalPath else {
+            throw ScrcpyError(message: "scrcpy-server is missing from the app bundle.", canRetry: false)
+        }
+        guard let adbPath = ADBConnector.findExecutable(named: "adb", fallbackPaths: ADBConnector.possibleADBPaths) else {
+            throw ScrcpyError(message: "ADB was not found on this Mac.", canRetry: false)
+        }
+
+        let target = try await resolveTarget(appState: appState)
+        let adb = ["-s", target.serial]
+
+        try await runADB(adbPath, adb + ["push", serverLocalPath, serverRemotePath], timeout: 30)
+        try ensureCurrent(session)
+
+        let scid = String(format: "%08x", UInt32.random(in: 1...0x7FFF_FFFF))
+        let forwardOutput = try await runADB(adbPath, adb + ["forward", "tcp:0", "localabstract:scrcpy_\(scid)"])
+        guard let port = UInt16(forwardOutput.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            throw ScrcpyError(message: "Failed to forward a port to the device.")
+        }
+
+        var serverProcess: Process?
+        let release = {
+            serverProcess?.terminate()
+            Task.detached {
+                _ = try? await runADB(adbPath, adb + ["forward", "--remove", "tcp:\(port)"])
+                _ = try? await runADB(adbPath, adb + ["shell", "pkill -f 'scid=\(scid)' ; true"])
             }
         }
-    }
-    
-    private func pushServer(serial: String, completion: @escaping (Bool) -> Void) {
-        let adbPath = ADBConnector.findExecutable(named: "adb", fallbackPaths: ADBConnector.possibleADBPaths) ?? "/opt/homebrew/bin/adb"
-        
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: adbPath)
-        process.arguments = ["-s", serial, "push", serverLocalPath, serverRemotePath]
-        
-        do {
-            try process.run()
-            process.waitUntilExit()
-            completion(process.terminationStatus == 0)
-        } catch {
-            print("[ScrcpyServerManager] Push failed: \(error)")
-            completion(false)
+        guard session == currentSession else {
+            release()
+            throw CancellationError()
         }
-    }
-    
-    private func forwardPort(serial: String, completion: @escaping (Bool) -> Void) {
-        let adbPath = ADBConnector.findExecutable(named: "adb", fallbackPaths: ADBConnector.possibleADBPaths) ?? "/opt/homebrew/bin/adb"
-        
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: adbPath)
-        process.arguments = ["-s", serial, "forward", "tcp:\(serverPort)", "localabstract:scrcpy"]
-        
-        do {
-            try process.run()
-            process.waitUntilExit()
-            completion(process.terminationStatus == 0)
-        } catch {
-            print("[ScrcpyServerManager] Port forward failed: \(error)")
-            completion(false)
-        }
-    }
-    
-    private var launchCompletion: ((Bool) -> Void)?
-    private var launchTimer: Timer?
-    
-    func launchServer(serial: String, desktopMode: Bool = false, completion: @escaping (Bool) -> Void) {
-        let adbPath = ADBConnector.findExecutable(named: "adb", fallbackPaths: ADBConnector.possibleADBPaths) ?? "/opt/homebrew/bin/adb"
-        
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: adbPath)
-        
-        var serverArgs = [
-            "tunnel_forward=true", "audio=false", "video=true", "control=true",
-            "video_codec=h265", "video_bit_rate=8000000"
+        cleanup = release
+
+        var arguments = adb + [
+            "shell", "CLASSPATH=\(serverRemotePath)",
+            "app_process", "/", "com.genymobile.scrcpy.Server", serverVersion,
+            "scid=\(scid)", "tunnel_forward=true", "audio=false", "control=true",
+            "clipboard_autosync=false", "video_codec=h265", "max_fps=60",
+            "video_bit_rate=\(target.isWireless ? 6_000_000 : 8_000_000)"
         ]
-        
         if desktopMode {
-            // Virtual display — new_display requires "WxH" or "WxH/DPI" format
             let dpi = UserDefaults.standard.scrcpyDesktopDpi
-            if !dpi.isEmpty {
-                serverArgs.append("new_display=1920x1080/\(dpi)")
-            } else {
-                serverArgs.append("new_display=1920x1080")
-            }
-            serverArgs.append("flex_display=true")
+            arguments.append(dpi.isEmpty ? "new_display=1920x1080" : "new_display=1920x1080/\(dpi)")
+            arguments.append("flex_display=true")
         } else {
-            serverArgs.append("max_size=1440")
+            arguments.append("max_size=1440")
         }
-        
-        process.arguments = [
-            "-s", serial,
-            "shell",
-            "CLASSPATH=\(serverRemotePath)",
-            "app_process", "/", "com.genymobile.scrcpy.Server", "4.1"
-        ] + serverArgs
-        
-        self.adbProcess = process
-        self.launchCompletion = completion
-        
+        serverProcess = try launchServer(adbPath, arguments)
+
+        let (ended, endedContinuation) = AsyncStream<Void>.makeStream()
+        try await streamClient.connect(port: port) {
+            endedContinuation.finish()
+        }
+        try ensureCurrent(session)
+        ScrcpyControlClient.shared.connect(port: port)
+        return ended
+    }
+
+    private func ensureCurrent(_ session: UUID) throws {
+        if session != currentSession { throw CancellationError() }
+    }
+
+    private func resolveTarget(appState: AppState) async throws -> ScrcpyTarget {
+        if appState.wiredAdbEnabled {
+            let devices = await withCheckedContinuation { continuation in
+                ADBConnector.getWiredDevices { continuation.resume(returning: $0) }
+            }
+            let mapped = appState.selectedWiredSerial ?? (appState.device?.deviceId).flatMap { appState.deviceAdbSerials[$0] }
+            if let device = devices.first(where: { $0.serial == mapped }) ?? devices.first {
+                return ScrcpyTarget(serial: device.serial, isWireless: false)
+            }
+        }
+        if appState.adbConnected && !appState.adbConnectedIP.isEmpty {
+            return ScrcpyTarget(serial: "\(appState.adbConnectedIP):\(appState.adbPort)", isWireless: true)
+        }
+        throw ScrcpyError(message: "No ADB device detected. Please connect your device via USB or Wi-Fi.", canRetry: false)
+    }
+
+    private func launchServer(_ adbPath: String, _ arguments: [String]) throws -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: adbPath)
+        process.arguments = arguments
+
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
-        
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        pipe.fileHandleForReading.readabilityHandler = { @Sendable handle in
             let data = handle.availableData
-            if let output = String(data: data, encoding: .utf8) {
-                let lines = output.components(separatedBy: .newlines)
-                for line in lines {
-                    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else { continue }
-                    print("[scrcpy-server] \(trimmed)")
-                    
-                    // Detect readiness: "[server] INFO: Video size: ..." or "[server] INFO: New display: ..."
-                    if trimmed.contains("INFO: Video size:") || trimmed.contains("INFO: New display:") {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                            self?.launchTimer?.invalidate()
-                            self?.launchTimer = nil
-                            self?.launchCompletion?(true)
-                            self?.launchCompletion = nil
-                        }
-                    }
-                    
-                    // Detect failure
-                    if trimmed.contains("ERROR:") || trimmed.contains("Exception") {
-                        print("[ScrcpyServerManager] Server reported error: \(trimmed)")
-                        // Trigger failure if it's a critical error
-                        if trimmed.contains("Permission denied") || trimmed.contains("could not start") {
-                            DispatchQueue.main.async {
-                                self?.launchCompletion?(false)
-                                self?.launchCompletion = nil
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        
-        do {
-            try process.run()
-            
-            // Watchdog timer: if we don't see the log in 5s, proceed anyway
-            DispatchQueue.main.async {
-                self.launchTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: false) { [weak self] _ in
-                    if let completion = self?.launchCompletion {
-                        print("[ScrcpyServerManager] Readiness log timeout - proceeding anyway")
-                        completion(true)
-                        self?.launchCompletion = nil
-                    }
-                }
-            }
-        } catch {
-            print("[ScrcpyServerManager] Launch failed: \(error)")
-            completion(false)
-        }
-    }
-    
-    func stopServer() {
-        if let process = adbProcess {
-            if let pipe = process.standardOutput as? Pipe {
-                pipe.fileHandleForReading.readabilityHandler = nil
-            }
-            if let pipe = process.standardError as? Pipe {
-                pipe.fileHandleForReading.readabilityHandler = nil
-            }
-            process.terminate()
-        }
-        adbProcess = nil
-        
-        // Remove port forward
-        let adbPath = ADBConnector.findExecutable(named: "adb", fallbackPaths: ADBConnector.possibleADBPaths) ?? "/opt/homebrew/bin/adb"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: adbPath)
-        process.arguments = ["forward", "--remove", "tcp:\(serverPort)"]
-        
-        do {
-            try process.run()
-            process.waitUntilExit()
-            print("[ScrcpyServerManager] Port forward removed")
-        } catch {
-            print("[ScrcpyServerManager] Failed to remove port forward: \(error)")
-        }
-    }
-    
-    func startMirroringSession(appState: AppState, streamClient: ScrcpyStreamClient, desktopMode: Bool = false, completion: @escaping (Bool, String?) -> Void) {
-        // Stop any current session first to prevent port/process clashes
-        self.stopMirroringSession(streamClient: streamClient)
-        
-        let wiredAdbEnabled = appState.wiredAdbEnabled
-        let wirelessAddress = "\(appState.adbConnectedIP):\(appState.adbPort)"
-        let adbConnected = appState.adbConnected
-        
-        ADBConnector.getWiredDevices { devices in
-            let mappedSerial = appState.selectedWiredSerial ?? (appState.device?.deviceId).flatMap { appState.deviceAdbSerials[$0] }
-            let serialToUse: String?
-            if let mapped = mappedSerial, devices.contains(where: { $0.serial == mapped }) {
-                serialToUse = mapped
-            } else {
-                serialToUse = devices.first?.serial
-            }
-            
-            let finalSerial: String?
-            if wiredAdbEnabled, let serial = serialToUse {
-                finalSerial = serial
-            } else if adbConnected && !appState.adbConnectedIP.isEmpty {
-                finalSerial = wirelessAddress
-            } else {
-                finalSerial = nil
-            }
-            
-            guard let serial = finalSerial else {
-                DispatchQueue.main.async {
-                    completion(false, "No ADB device detected. Please connect your device via USB or Wi-Fi.")
-                }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
                 return
             }
-            
-            self.startServer(serial: serial, desktopMode: desktopMode) { success in
-                guard success else {
-                    DispatchQueue.main.async {
-                        completion(false, "Failed to start scrcpy server on device.")
-                    }
-                    return
-                }
-                DispatchQueue.main.async {
-                    streamClient.onPacketReceived = { data, isConfig, isKeyframe, pts in
-                        ScrcpyVideoDecoder.shared.decodePacket(data: data, isConfig: isConfig, pts: pts)
-                    }
-                    streamClient.connect()
-                    ScrcpyControlClient.shared.connect()
-                    completion(true, nil)
-                }
+            if let output = String(data: data, encoding: .utf8) {
+                print("[scrcpy-server] \(output.trimmingCharacters(in: .whitespacesAndNewlines))")
             }
         }
+
+        try process.run()
+        return process
     }
-    
-    func stopMirroringSession(streamClient: ScrcpyStreamClient) {
-        streamClient.disconnect()
-        ScrcpyControlClient.shared.disconnect()
-        self.stopServer()
+}
+
+@discardableResult
+private nonisolated func runADB(_ adbPath: String, _ arguments: [String], timeout: TimeInterval = 10) async throws -> String {
+    try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: adbPath)
+            process.arguments = arguments
+
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+
+            do {
+                try process.run()
+            } catch {
+                continuation.resume(throwing: error)
+                return
+            }
+
+            let watchdog = DispatchWorkItem { process.terminate() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: watchdog)
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            watchdog.cancel()
+
+            guard process.terminationStatus == 0 else {
+                continuation.resume(throwing: ScrcpyError(message: "ADB \(arguments.dropFirst(2).first ?? "command") failed."))
+                return
+            }
+            continuation.resume(returning: String(data: data, encoding: .utf8) ?? "")
+        }
     }
 }

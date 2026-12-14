@@ -7,6 +7,7 @@
 
 import SwiftUI
 import MetalKit
+import CoreVideo
 
 struct MetalVideoView: NSViewRepresentable {
     @ObservedObject var streamClient: ScrcpyStreamClient
@@ -14,14 +15,18 @@ struct MetalVideoView: NSViewRepresentable {
     func makeNSView(context: Context) -> MTKView {
         let mtkView = ScrcpyMTKView()
         mtkView.device = MTLCreateSystemDefaultDevice()
-        mtkView.delegate = context.coordinator
-        mtkView.framebufferOnly = false
+        mtkView.framebufferOnly = true
+        mtkView.isPaused = true
+        mtkView.enableSetNeedsDisplay = false
         mtkView.colorPixelFormat = .bgra8Unorm
         
         // Pass stream client to view for coordinate mapping
         mtkView.streamClient = streamClient
         
-        context.coordinator.setupMetal(device: mtkView.device!)
+        if let device = mtkView.device {
+            context.coordinator.setupMetal(device: device)
+        }
+        context.coordinator.attach(to: mtkView, frames: streamClient.frames)
         
         return mtkView
     }
@@ -208,8 +213,8 @@ struct MetalVideoView: NSViewRepresentable {
             let point = convert(event.locationInWindow, from: nil)
             
             // Coordinate mapping: NSView (flipped Y) to Android (0,0 is top-left)
-            let x = Int32(max(0, min(1.0, point.x / frame.width)) * Double(client.videoWidth))
-            let y = Int32(max(0, min(1.0, 1.0 - (point.y / frame.height))) * Double(client.videoHeight))
+            let x = Int32(max(0, min(1.0, point.x / bounds.width)) * Double(client.videoWidth))
+            let y = Int32(max(0, min(1.0, 1.0 - (point.y / bounds.height))) * Double(client.videoHeight))
             
             // For scrcpy scroll events, positive scrolls left/up, negative scrolls right/down.
             // On macOS:
@@ -235,8 +240,8 @@ struct MetalVideoView: NSViewRepresentable {
             let point = convert(event.locationInWindow, from: nil)
             
             // Coordinate mapping: NSView (flipped Y) to Android (0,0 is top-left)
-            let x = UInt32(max(0, min(1.0, point.x / frame.width)) * Double(client.videoWidth))
-            let y = UInt32(max(0, min(1.0, 1.0 - (point.y / frame.height))) * Double(client.videoHeight))
+            let x = UInt32(max(0, min(1.0, point.x / bounds.width)) * Double(client.videoWidth))
+            let y = UInt32(max(0, min(1.0, 1.0 - (point.y / bounds.height))) * Double(client.videoHeight))
             
             ScrcpyControlClient.shared.sendTouchEvent(
                 action: action,
@@ -249,128 +254,126 @@ struct MetalVideoView: NSViewRepresentable {
         override var acceptsFirstResponder: Bool { true }
     }
     
-    func updateNSView(_ nsView: MTKView, context: Context) {
-        // Handle updates if needed
+    func updateNSView(_ nsView: MTKView, context: Context) {}
+
+    static func dismantleNSView(_ nsView: MTKView, coordinator: Coordinator) {
+        coordinator.detach()
     }
-    
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
-    
+
     class Coordinator: NSObject, MTKViewDelegate {
-        private var device: MTLDevice?
         private var commandQueue: MTLCommandQueue?
         private var pipelineState: MTLRenderPipelineState?
         private var textureCache: CVMetalTextureCache?
-        
-        private var currentBuffer: CVPixelBuffer?
-        private let lock = NSLock()
-        
+
+        private weak var view: MTKView?
+        private var frames: ScrcpyFrameHub?
+        private var occlusionObserver: NSObjectProtocol?
+        private let redraw = RedrawScheduler()
+
         func setupMetal(device: MTLDevice) {
-            self.device = device
-            self.commandQueue = device.makeCommandQueue()
-            
-            let library = try? device.makeLibrary(source: scrcpyShaders, options: nil)
+            commandQueue = device.makeCommandQueue()
+
+            let library = device.makeDefaultLibrary()
             let pipelineDescriptor = MTLRenderPipelineDescriptor()
             pipelineDescriptor.vertexFunction = library?.makeFunction(name: "video_vertex")
             pipelineDescriptor.fragmentFunction = library?.makeFunction(name: "video_fragment")
             pipelineDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-            
+
             do {
                 pipelineState = try device.makeRenderPipelineState(descriptor: pipelineDescriptor)
             } catch {
                 print("[MetalVideoView] Pipeline error: \(error)")
             }
-            
+
             CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &textureCache)
-            
-            // Subscribe to decoded frames
-            ScrcpyVideoDecoder.shared.onDecodedFrame = { [weak self] buffer in
-                self?.updateFrame(buffer)
+        }
+
+        func attach(to view: MTKView, frames: ScrcpyFrameHub) {
+            self.view = view
+            self.frames = frames
+            view.delegate = self
+
+            redraw.action = { [weak view] in view?.draw() }
+            let redraw = self.redraw
+            frames.observe(self) { redraw.schedule() }
+
+            occlusionObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { _ in
+                redraw.schedule()
             }
         }
-        
-        func updateFrame(_ buffer: CVPixelBuffer) {
-            lock.lock()
-            currentBuffer = buffer
-            lock.unlock()
+
+        func detach() {
+            frames?.removeObserver(self)
+            if let occlusionObserver {
+                NotificationCenter.default.removeObserver(occlusionObserver)
+            }
+            occlusionObserver = nil
         }
-        
-        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
-        
+
+        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            redraw.schedule()
+        }
+
         func draw(in view: MTKView) {
-            lock.lock()
-            guard let buffer = currentBuffer,
-                  let device = device,
-                  let commandQueue = commandQueue,
-                  let pipelineState = pipelineState,
-                  let textureCache = textureCache,
+            guard view.window?.occlusionState.contains(.visible) == true,
+                  let buffer = frames?.latest,
+                  let commandQueue, let pipelineState, let textureCache,
+                  let luma = texture(from: buffer, plane: 0, format: .r8Unorm, cache: textureCache),
+                  let chroma = texture(from: buffer, plane: 1, format: .rg8Unorm, cache: textureCache),
                   let drawable = view.currentDrawable,
-                  let renderPassDescriptor = view.currentRenderPassDescriptor else {
-                lock.unlock()
-                return
-            }
-            lock.unlock()
-            
-            let width = CVPixelBufferGetWidth(buffer)
-            let height = CVPixelBufferGetHeight(buffer)
-            
-            var textureY: CVMetalTexture?
-            var textureUV: CVMetalTexture?
-            
-            CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, textureCache, buffer, nil, .r8Unorm, width, height, 0, &textureY)
-            CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, textureCache, buffer, nil, .rg8Unorm, width/2, height/2, 1, &textureUV)
-            
-            guard let yTex = CVMetalTextureGetTexture(textureY!),
-                  let uvTex = CVMetalTextureGetTexture(textureUV!) else { return }
-            
-            guard let commandBuffer = commandQueue.makeCommandBuffer(),
+                  let renderPassDescriptor = view.currentRenderPassDescriptor,
+                  let commandBuffer = commandQueue.makeCommandBuffer(),
                   let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPassDescriptor) else { return }
-            
+
+            var isBT601 = isBT601(buffer)
             encoder.setRenderPipelineState(pipelineState)
-            encoder.setFragmentTexture(yTex, index: 0)
-            encoder.setFragmentTexture(uvTex, index: 1)
+            encoder.setFragmentTexture(CVMetalTextureGetTexture(luma), index: 0)
+            encoder.setFragmentTexture(CVMetalTextureGetTexture(chroma), index: 1)
+            encoder.setFragmentBytes(&isBT601, length: MemoryLayout<Bool>.size, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             encoder.endEncoding()
-            
+
+            nonisolated(unsafe) let retained = [luma, chroma]
+            commandBuffer.addCompletedHandler { @Sendable _ in _ = retained }
             commandBuffer.present(drawable)
             commandBuffer.commit()
         }
-        
-        // Inline shaders for robustness in development
-        private let scrcpyShaders = """
-        #include <metal_stdlib>
-        using namespace metal;
 
-        struct VertexOut {
-            float4 position [[position]];
-            float2 texCoord;
-        };
-
-        vertex VertexOut video_vertex(uint vertexID [[vertex_id]]) {
-            const float2 vertices[] = {
-                { -1.0, -1.0 }, { 0.0, 1.0 },
-                {  1.0, -1.0 }, { 1.0, 1.0 },
-                { -1.0,  1.0 }, { 0.0, 0.0 },
-                {  1.0,  1.0 }, { 1.0, 0.0 }
-            };
-            VertexOut out;
-            out.position = float4(vertices[vertexID * 2], 0, 1);
-            out.texCoord = vertices[vertexID * 2 + 1];
-            return out;
+        private func texture(from buffer: CVPixelBuffer, plane: Int, format: MTLPixelFormat, cache: CVMetalTextureCache) -> CVMetalTexture? {
+            var texture: CVMetalTexture?
+            CVMetalTextureCacheCreateTextureFromImage(
+                kCFAllocatorDefault, cache, buffer, nil, format,
+                CVPixelBufferGetWidthOfPlane(buffer, plane), CVPixelBufferGetHeightOfPlane(buffer, plane),
+                plane, &texture
+            )
+            return texture
         }
 
-        fragment float4 video_fragment(VertexOut in [[stage_in]],
-                                      texture2d<float, access::sample> textureY [[texture(0)]],
-                                      texture2d<float, access::sample> textureUV [[texture(1)]]) {
-            sampler s(address::clamp_to_edge, filter::linear);
-            float y = textureY.sample(s, in.texCoord).r;
-            float2 uv = textureUV.sample(s, in.texCoord).rg - float2(0.5, 0.5);
-            float r = y + 1.5748 * uv.y;
-            float g = y - 0.1873 * uv.x - 0.4681 * uv.y;
-            float b = y + 1.8556 * uv.x;
-            return float4(r, g, b, 1.0);
+        private func isBT601(_ buffer: CVPixelBuffer) -> Bool {
+            guard let matrix = CVBufferCopyAttachment(buffer, kCVImageBufferYCbCrMatrixKey, nil) else { return false }
+            return CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4)
         }
-        """
+    }
+}
+
+private nonisolated final class RedrawScheduler: @unchecked Sendable {
+    @MainActor var action: (() -> Void)?
+    private let lock = NSLock()
+    private var isPending = false
+
+    func schedule() {
+        let shouldDispatch = lock.withLock {
+            defer { isPending = true }
+            return !isPending
+        }
+        guard shouldDispatch else { return }
+        DispatchQueue.main.async {
+            self.lock.withLock { self.isPending = false }
+            self.action?()
+        }
     }
 }

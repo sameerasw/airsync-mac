@@ -8,36 +8,46 @@
 import Foundation
 import Network
 
-class ScrcpyControlClient {
+nonisolated final class ScrcpyControlClient: @unchecked Sendable {
     static let shared = ScrcpyControlClient()
-    
+
     private var connection: NWConnection?
-    private let queue = DispatchQueue(label: "com.sameerasw.airsync.scrcpy.control")
-    
-    func connect(host: String = "127.0.0.1", port: UInt16 = 1234) {
-        let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(integerLiteral: port))
-        let connection = NWConnection(to: endpoint, using: .tcp)
-        
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .ready:
-                print("[ScrcpyControlClient] Control channel ready")
-            case .failed(let error):
-                print("[ScrcpyControlClient] Control channel failed: \(error)")
-            default:
-                break
+    private let queue = DispatchQueue(label: "com.sameerasw.airsync.scrcpy.control", qos: .userInteractive)
+
+    func connect(port: UInt16) {
+        queue.async {
+            guard let endpointPort = NWEndpoint.Port(rawValue: port) else { return }
+            self.connection?.cancel()
+            let connection = NWConnection(host: "127.0.0.1", port: endpointPort, using: ScrcpyVideoSocket.parameters)
+            connection.stateUpdateHandler = { state in
+                if case .failed(let error) = state {
+                    print("[ScrcpyControlClient] Control channel failed: \(error)")
+                }
             }
+            self.connection = connection
+            connection.start(queue: self.queue)
+            self.drain(connection)
         }
-        
-        self.connection = connection
-        connection.start(queue: queue)
     }
-    
+
     func disconnect() {
-        connection?.cancel()
-        connection = nil
+        queue.async {
+            self.connection?.cancel()
+            self.connection = nil
+        }
     }
-    
+
+    func requestKeyframe() {
+        send(data: Data([17]))
+    }
+
+    private func drain(_ connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] _, _, isComplete, error in
+            guard !isComplete, error == nil else { return }
+            self?.drain(connection)
+        }
+    }
+
     func sendTouchEvent(action: UInt8, x: UInt32, y: UInt32, width: UInt16, height: UInt16) {
         var data = Data()
         data.append(2) // Type 2: Inject touch event
@@ -136,10 +146,12 @@ class ScrcpyControlClient {
     }
     
     private func send(data: Data) {
-        connection?.send(content: data, completion: .contentProcessed({ error in
-            if let error = error {
-                print("[ScrcpyControlClient] Send error: \(error)")
-            }
-        }))
+        queue.async {
+            self.connection?.send(content: data, completion: .contentProcessed({ error in
+                if let error = error {
+                    print("[ScrcpyControlClient] Send error: \(error)")
+                }
+            }))
+        }
     }
 }

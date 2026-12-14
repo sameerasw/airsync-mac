@@ -11,176 +11,195 @@ import Combine
 
 class ScrcpyStreamClient: ObservableObject {
     static let shared = ScrcpyStreamClient()
-    
-    private var connection: NWConnection?
-    private let queue = DispatchQueue(label: "com.sameerasw.airsync.scrcpy.stream", qos: .userInteractive)
-    
-    @Published var isConnected = false
+
     @Published var videoWidth: UInt32 = 0
     @Published var videoHeight: UInt32 = 0
     @Published var deviceName: String = "Device"
-    
-    private var retryCount = 0
-    private let maxRetries = 5
-    
-    var onPacketReceived: ((Data, Bool, Bool, UInt64) -> Void)?
-    
-    func connect(host: String = "127.0.0.1", port: UInt16 = 1234) {
-        // Reset retry count if it's a fresh manual connection
-        if retryCount == 0 {
-            print("[ScrcpyStreamClient] Connecting to \(host):\(port)...")
+
+    let frames = ScrcpyFrameHub()
+    private var socket: ScrcpyVideoSocket?
+
+    func connect(port: UInt16, onDisconnect: @escaping @Sendable () -> Void) async throws {
+        disconnect()
+
+        let frames = self.frames
+        let decoder = ScrcpyVideoDecoder(
+            onFrame: { frames.push($0) },
+            onKeyframeNeeded: { ScrcpyControlClient.shared.requestKeyframe() }
+        )
+        let socket = ScrcpyVideoSocket(port: port, decoder: decoder, onDisconnect: onDisconnect)
+        socket.onDeviceName = { [weak self, weak socket] name in
+            DispatchQueue.main.async {
+                guard let self, self.socket === socket else { return }
+                self.deviceName = name
+            }
         }
-        
-        let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: NWEndpoint.Port(integerLiteral: port))
-        let connection = NWConnection(to: endpoint, using: .tcp)
-        
-        connection.stateUpdateHandler = { [weak self] state in
+        socket.onVideoSize = { [weak self, weak socket] width, height in
+            DispatchQueue.main.async {
+                guard let self, self.socket === socket else { return }
+                self.videoWidth = width
+                self.videoHeight = height
+            }
+        }
+        self.socket = socket
+        try await socket.start()
+    }
+
+    func disconnect() {
+        socket?.close()
+        socket = nil
+        frames.clear()
+        if videoWidth != 0 { videoWidth = 0 }
+        if videoHeight != 0 { videoHeight = 0 }
+    }
+}
+
+nonisolated final class ScrcpyVideoSocket: @unchecked Sendable {
+    var onDeviceName: (@Sendable (String) -> Void)?
+    var onVideoSize: (@Sendable (UInt32, UInt32) -> Void)?
+
+    private let queue = DispatchQueue(label: "com.sameerasw.airsync.scrcpy.stream", qos: .userInteractive)
+    private let port: UInt16
+    private let decoder: ScrcpyVideoDecoder
+    private let onDisconnect: @Sendable () -> Void
+
+    private var connection: NWConnection?
+    private var startContinuation: CheckedContinuation<Void, Error>?
+    private var deadline = DispatchTime.now()
+    private var isClosed = false
+
+    private static let maxPacketSize = 32 * 1024 * 1024
+
+    init(port: UInt16, decoder: ScrcpyVideoDecoder, onDisconnect: @escaping @Sendable () -> Void) {
+        self.port = port
+        self.decoder = decoder
+        self.onDisconnect = onDisconnect
+    }
+
+    static var parameters: NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        return NWParameters(tls: nil, tcp: tcp)
+    }
+
+    func start(timeout: TimeInterval = 8) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                guard !self.isClosed else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                self.startContinuation = continuation
+                self.deadline = .now() + timeout
+                self.queue.asyncAfter(deadline: self.deadline) {
+                    if self.startContinuation != nil { self.shutdown() }
+                }
+                self.attempt()
+            }
+        }
+    }
+
+    func close() {
+        queue.async { self.shutdown() }
+    }
+
+    private func attempt() {
+        guard !isClosed, let endpointPort = NWEndpoint.Port(rawValue: port) else { return }
+        let connection = NWConnection(host: "127.0.0.1", port: endpointPort, using: Self.parameters)
+        self.connection = connection
+
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            guard let self, let connection, connection === self.connection else { return }
             switch state {
-            case .ready:
-                print("[ScrcpyStreamClient] Connected to server (Retry: \(self?.retryCount ?? 0))")
-                DispatchQueue.main.async {
-                    self?.isConnected = true
-                    self?.retryCount = 0 // Reset on success
-                }
-                self?.readMetadata()
-            case .failed(let error):
-                print("[ScrcpyStreamClient] Connection failed: \(error)")
-                self?.handleConnectionFailure()
-            case .cancelled:
-                print("[ScrcpyStreamClient] Connection cancelled")
-                DispatchQueue.main.async {
-                    self?.isConnected = false
-                }
+            case .failed, .waiting:
+                self.startContinuation != nil ? self.retry() : self.shutdown()
             default:
                 break
             }
         }
-        
-        self.connection = connection
         connection.start(queue: queue)
-    }
-    
-    private func handleConnectionFailure() {
-        guard retryCount < maxRetries else {
-            print("[ScrcpyStreamClient] Max retries reached. Giving up.")
-            DispatchQueue.main.async {
-                self.isConnected = false
-                self.retryCount = 0
+
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self, weak connection] data, _, _, error in
+            guard let self, let connection, connection === self.connection else { return }
+            guard data?.count == 1, error == nil else {
+                self.retry()
+                return
             }
-            return
-        }
-        
-        retryCount += 1
-        let delay = Double(retryCount) * 0.5
-        print("[ScrcpyStreamClient] Retrying connection in \(delay)s... (Attempt \(retryCount)/\(maxRetries))")
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.connect()
+            self.startContinuation?.resume()
+            self.startContinuation = nil
+            self.readDeviceName()
         }
     }
-    
-    func disconnect() {
-        retryCount = 0
+
+    private func retry() {
         connection?.cancel()
         connection = nil
-        DispatchQueue.main.async {
-            self.isConnected = false
+        guard DispatchTime.now() < deadline else {
+            shutdown()
+            return
+        }
+        queue.asyncAfter(deadline: .now() + 0.1) {
+            if self.startContinuation != nil && self.connection == nil { self.attempt() }
         }
     }
-    
-    private func readMetadata() {
-        // Read 1-byte dummy character first
-        connection?.receive(minimumIncompleteLength: 1, maximumLength: 1, completion: { [weak self] data, context, isComplete, error in
-            if let error = error {
-                print("[ScrcpyStreamClient] Dummy read failed: \(error) (isComplete: \(isComplete))")
-                self?.handleConnectionFailure()
-                return
-            }
-            
-            // Read 64-byte device name header
-            self?.connection?.receive(minimumIncompleteLength: 64, maximumLength: 64) { [weak self] data, context, isComplete, error in
-                guard let data = data, data.count == 64, error == nil else {
-                    print("[ScrcpyStreamClient] Failed to read device name. Error: \(String(describing: error)), isComplete: \(isComplete)")
-                    return
-                }
-                
-                let deviceName = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .controlCharacters) ?? "Unknown"
-                print("[ScrcpyStreamClient] Device Name: \(deviceName)")
-                
-                DispatchQueue.main.async {
-                    self?.deviceName = deviceName
-                }
-                
-                // Read 4-byte metadata: [4: Codec]
-                self?.connection?.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] data, context, isComplete, error in
-                    guard let data = data, data.count == 4, error == nil else {
-                        print("[ScrcpyStreamClient] Failed to read codec")
-                        return
-                    }
-                    
-                    let codec = data.withUnsafeBytes { $0.load(as: UInt32.self).byteSwapped }
-                    print("[ScrcpyStreamClient] Codec: 0x\(String(format: "%08X", codec))")
-                    
-                    self?.readFrameHeader()
-                }
-            }
-        })
-    }
-    
-    private func readFrameHeader() {
-        // Read 12-byte packet header
-        connection?.receive(minimumIncompleteLength: 12, maximumLength: 12) { [weak self] data, context, isComplete, error in
-            guard let data = data, data.count == 12, error == nil else {
-                if let error = error {
-                    print("[ScrcpyStreamClient] Frame header read error: \(error)")
-                }
-                return
-            }
-            
-            // Check if MSB of the first byte is set to 1 (Session Packet)
-            if (data[0] & 0x80) != 0 {
-                // Session Packet: [4: Flags (MSB=1)][4: Width][4: Height]
-                let flags = data.subdata(in: 0..<4).withUnsafeBytes { $0.load(as: UInt32.self).byteSwapped }
-                let width = data.subdata(in: 4..<8).withUnsafeBytes { $0.load(as: UInt32.self).byteSwapped }
-                let height = data.subdata(in: 8..<12).withUnsafeBytes { $0.load(as: UInt32.self).byteSwapped }
-                
-                print("[ScrcpyStreamClient] Session Packet: Flags: 0x\(String(format: "%08X", flags)), Resolution: \(width)x\(height)")
-                
-                DispatchQueue.main.async {
-                    self?.videoWidth = width
-                    self?.videoHeight = height
-                }
-                
-                // Immediately read the next packet header (no packet payload follows a session packet)
-                self?.readFrameHeader()
-            } else {
-                // Media Packet: [8: PTS][4: Size]
-                // Note: The two most significant bits of PTS contain flags:
-                // Bit 62 is SC_PACKET_FLAG_CONFIG, Bit 61 is SC_PACKET_FLAG_KEY_FRAME.
-                // The actual PTS is stored in the remaining 62 bits.
-                let ptsWithFlags = data.subdata(in: 0..<8).withUnsafeBytes { $0.load(as: UInt64.self).byteSwapped }
-                let isConfig = (ptsWithFlags & (1 << 62)) != 0
-                let isKeyframe = (ptsWithFlags & (1 << 61)) != 0
-                let pts = ptsWithFlags & 0x1FFFFFFFFFFFFFFF
-                
-                let packetSize = data.subdata(in: 8..<12).withUnsafeBytes { $0.load(as: UInt32.self).byteSwapped }
-                
-                self?.readPacket(size: Int(packetSize), isConfig: isConfig, isKeyframe: isKeyframe, pts: pts)
-            }
+
+    private func shutdown() {
+        guard !isClosed else { return }
+        isClosed = true
+        connection?.cancel()
+        connection = nil
+        decoder.invalidate()
+        if let startContinuation {
+            self.startContinuation = nil
+            startContinuation.resume(throwing: URLError(.cannotConnectToHost))
+        } else {
+            onDisconnect()
         }
     }
-    
-    private func readPacket(size: Int, isConfig: Bool, isKeyframe: Bool, pts: UInt64) {
-        connection?.receive(minimumIncompleteLength: size, maximumLength: size) { [weak self] data, context, isComplete, error in
-            guard let data = data, data.count == size, error == nil else {
-                print("[ScrcpyStreamClient] Failed to read packet payload of size \(size)")
+
+    private func read(_ count: Int, then handler: @escaping @Sendable (Data) -> Void) {
+        guard let connection else { return }
+        connection.receive(minimumIncompleteLength: count, maximumLength: count) { [weak self] data, _, _, error in
+            guard let self, !self.isClosed else { return }
+            guard let data, data.count == count, error == nil else {
+                self.shutdown()
                 return
             }
-            
-            self?.onPacketReceived?(data, isConfig, isKeyframe, pts)
-            
-            // Loop for next frame
-            self?.readFrameHeader()
+            handler(data)
+        }
+    }
+
+    private func readDeviceName() {
+        read(64) { [self] data in
+            let name = String(decoding: data.prefix { $0 != 0 }, as: UTF8.self)
+            onDeviceName?(name)
+            read(4) { [self] _ in readHeader() }
+        }
+    }
+
+    private func readHeader() {
+        read(12) { [self] data in
+            let header = [UInt8](data)
+            func value(_ range: Range<Int>) -> UInt64 {
+                header[range].reduce(0) { $0 << 8 | UInt64($1) }
+            }
+
+            if header[0] & 0x80 != 0 {
+                onVideoSize?(UInt32(value(4..<8)), UInt32(value(8..<12)))
+                readHeader()
+                return
+            }
+
+            let isConfig = value(0..<8) & (1 << 62) != 0
+            let size = Int(value(8..<12))
+            guard size > 0, size <= Self.maxPacketSize else {
+                shutdown()
+                return
+            }
+            read(size) { [self] payload in
+                decoder.decode(payload, isConfig: isConfig)
+                readHeader()
+            }
         }
     }
 }

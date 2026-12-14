@@ -22,6 +22,11 @@ struct ScrcpyBaseMirrorView: View {
     @StateObject private var streamClient = ScrcpyStreamClient.shared
     @State private var isMirroring = false
     @State private var errorMessage: String?
+    @State private var session: UUID?
+    @State private var windowObservers: [NSObjectProtocol] = []
+    @State private var pendingResize: DispatchWorkItem?
+    @State private var hasResizedDisplay = false
+    @State private var wallpaper: NSImage?
     @State private var isHovering = false
     @State private var currentWindow: NSWindow?
     @State private var isWindowActive = false
@@ -95,10 +100,15 @@ struct ScrcpyBaseMirrorView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            wallpaperView
-                .opacity(isStreaming ? 0 : 0.4)
-                .animation(.easeInOut(duration: 0.8), value: isStreaming)
-                .ignoresSafeArea()
+            Group {
+                if !isStreaming {
+                    wallpaperView
+                        .opacity(0.4)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.8), value: isStreaming)
+            .ignoresSafeArea()
 
             Button(action: {
                 showMirrorControls.toggle()
@@ -161,6 +171,9 @@ struct ScrcpyBaseMirrorView: View {
             }
         }
         .background(.ultraThinMaterial.opacity(isMirroring ? 0.01 : 1.0))
+        .onChange(of: appState.currentDeviceWallpaperBase64, initial: true) { _, newValue in
+            wallpaper = newValue.flatMap { Data(base64Encoded: $0) }.flatMap { NSImage(data: $0) }
+        }
         .onChange(of: isHovering) { _, newValue in
             updateWindowUI(isHovering: newValue)
         }
@@ -194,10 +207,8 @@ struct ScrcpyBaseMirrorView: View {
 
     private var wallpaperView: some View {
         Group {
-            if let wallpaperBase64 = appState.currentDeviceWallpaperBase64,
-               let data = Data(base64Encoded: wallpaperBase64),
-               let image = NSImage(data: data) {
-                Image(nsImage: image)
+            if let wallpaper {
+                Image(nsImage: wallpaper)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .blur(radius: 15)
@@ -281,38 +292,54 @@ struct ScrcpyBaseMirrorView: View {
             window.contentAspectRatio = NSSize(width: CGFloat(streamClient.videoWidth), height: CGFloat(streamClient.videoHeight))
         }
 
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
-            if desktopMode {
-                AppState.shared.isNativeDesktopMirroring = false
-            } else {
-                AppState.shared.isNativeMirroring = false
-            }
-            self.stopMirroring()
-        }
-
-        NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main) { _ in
-            navbarController.updatePosition(parent: window)
-            sideController.updatePosition(parent: window)
-        }
-        NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { _ in
-            navbarController.updatePosition(parent: window)
-            sideController.updatePosition(parent: window)
-            
-            if isDesktopResizeEnabled, let contentView = window.contentView {
-                let backingSize = contentView.convertToBacking(contentView.bounds).size
-                let width = UInt16(backingSize.width)
-                let height = UInt16(backingSize.height)
-                ScrcpyControlClient.shared.sendResizeDisplay(width: width, height: height)
-            }
-        }
-
+        observeWindow(window)
         self.isWindowActive = window.isKeyWindow
-        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { _ in
-            self.isWindowActive = true
+    }
+
+    private func observeWindow(_ window: NSWindow) {
+        windowObservers.forEach { NotificationCenter.default.removeObserver($0) }
+
+        func observe(_ name: NSNotification.Name, _ handler: @escaping @MainActor (NSWindow) -> Void) -> NSObjectProtocol {
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
+                MainActor.assumeIsolated {
+                    if let window { handler(window) }
+                }
+            }
         }
-        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { _ in
-            self.isWindowActive = false
+
+        windowObservers = [
+            observe(NSWindow.willCloseNotification) { _ in
+                if desktopMode {
+                    AppState.shared.isNativeDesktopMirroring = false
+                } else {
+                    AppState.shared.isNativeMirroring = false
+                }
+                stopMirroring()
+            },
+            observe(NSWindow.didMoveNotification) { window in
+                navbarController.updatePosition(parent: window)
+                sideController.updatePosition(parent: window)
+            },
+            observe(NSWindow.didResizeNotification) { window in
+                navbarController.updatePosition(parent: window)
+                sideController.updatePosition(parent: window)
+                if isDesktopResizeEnabled { scheduleDisplayResize(window) }
+            },
+            observe(NSWindow.didBecomeKeyNotification) { _ in isWindowActive = true },
+            observe(NSWindow.didResignKeyNotification) { _ in isWindowActive = false }
+        ]
+    }
+
+    private func scheduleDisplayResize(_ window: NSWindow) {
+        pendingResize?.cancel()
+        let work = DispatchWorkItem { [weak window] in
+            guard isMirroring, let contentView = window?.contentView else { return }
+            let size = contentView.convertToBacking(contentView.bounds).size
+            ScrcpyControlClient.shared.sendResizeDisplay(width: UInt16(size.width) & ~7, height: UInt16(size.height) & ~7)
+            hasResizedDisplay = true
         }
+        pendingResize = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
     private func updateWindowUI(isHovering: Bool) {
@@ -332,17 +359,24 @@ struct ScrcpyBaseMirrorView: View {
 
     private func startMirroring() {
         errorMessage = nil
-        ScrcpyServerManager.shared.startMirroringSession(appState: AppState.shared, streamClient: streamClient, desktopMode: desktopMode) { success, errorMsg in
-            if success {
-                self.isMirroring = true
-            } else {
-                self.errorMessage = errorMsg
+        session = ScrcpyServerManager.shared.startMirroringSession(appState: AppState.shared, streamClient: streamClient, desktopMode: desktopMode) { state in
+            switch state {
+            case .connecting:
+                errorMessage = nil
+                isMirroring = false
+            case .streaming:
+                isMirroring = true
+                if hasResizedDisplay, let currentWindow { scheduleDisplayResize(currentWindow) }
+            case .failed(let message):
+                errorMessage = message
+                isMirroring = false
             }
         }
     }
 
     private func stopMirroring() {
-        ScrcpyServerManager.shared.stopMirroringSession(streamClient: streamClient)
+        pendingResize?.cancel()
+        ScrcpyServerManager.shared.stopMirroringSession(session, streamClient: streamClient)
         isMirroring = false
     }
 
