@@ -134,6 +134,7 @@
   "settings.mirroring.lockedState": "鎖定狀態",
   "mirror.locked.unlockPhone": "請解鎖手機",
   "settings.mirroring.alwaysOnTop": "永遠置頂",
+  "settings.mirroring.showOnAllSpaces": "顯示於所有桌面",
   "settings.mirroring.hoverInteractions": "懸停互動",
   "settings.mirroring.sensitivity": "靈敏度",
   "settings.mirroring.sensitivity.edge": "邊緣",

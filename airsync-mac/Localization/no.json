@@ -134,6 +134,7 @@
   "settings.mirroring.lockedState": "Låst tilstand",
   "mirror.locked.unlockPhone": "Lås opp telefonen",
   "settings.mirroring.alwaysOnTop": "Alltid øverst",
+  "settings.mirroring.showOnAllSpaces": "Vis på alle skrivebord",
   "settings.mirroring.hoverInteractions": "Interaksjon ved hover",
   "settings.mirroring.sensitivity": "Følsomhet",
   "settings.mirroring.sensitivity.edge": "Kant",

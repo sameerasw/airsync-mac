@@ -34,6 +34,7 @@ struct MirroringSettingsView: View {
     @AppStorage(MirrorDockController.sensitivityKey) private var dockSensitivity = MirrorDockController.Sensitivity.edge
     @AppStorage(MirrorDockController.hoverHintKey) private var dockHoverHint = false
     @AppStorage(MirrorDockController.alwaysOnTopKey) private var mirrorAlwaysOnTop = false
+    @AppStorage(MirrorDockController.allSpacesKey) private var mirrorOnAllSpaces = false
 
     var body: some View {
         ScrollView {
@@ -83,6 +84,12 @@ struct MirroringSettingsView: View {
                     name: L("settings.mirroring.alwaysOnTop"),
                     icon: "pin",
                     isOn: $mirrorAlwaysOnTop
+                )
+
+                SettingsToggleView(
+                    name: L("settings.mirroring.showOnAllSpaces"),
+                    icon: "square.on.square",
+                    isOn: $mirrorOnAllSpaces
                 )
 
                 SettingsToggleView(

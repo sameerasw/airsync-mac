@@ -134,6 +134,7 @@
   "settings.mirroring.lockedState": "Vergrendelde status",
   "mirror.locked.unlockPhone": "Ontgrendel je telefoon",
   "settings.mirroring.alwaysOnTop": "Altijd bovenop",
+  "settings.mirroring.showOnAllSpaces": "Toon op alle spaces",
   "settings.mirroring.hoverInteractions": "Zweefinteracties",
   "settings.mirroring.sensitivity": "Gevoeligheid",
   "settings.mirroring.sensitivity.edge": "Rand",

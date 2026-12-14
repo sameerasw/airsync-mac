@@ -134,6 +134,7 @@
   "settings.mirroring.lockedState": "Состояние блокировки",
   "mirror.locked.unlockPhone": "Разблокируйте телефон",
   "settings.mirroring.alwaysOnTop": "Поверх всех окон",
+  "settings.mirroring.showOnAllSpaces": "Показывать на всех рабочих столах",
   "settings.mirroring.hoverInteractions": "Взаимодействие при наведении",
   "settings.mirroring.sensitivity": "Чувствительность",
   "settings.mirroring.sensitivity.edge": "Край",

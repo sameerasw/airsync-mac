@@ -134,6 +134,7 @@
   "settings.mirroring.lockedState": "Zárolt állapot",
   "mirror.locked.unlockPhone": "Oldja fel a telefont",
   "settings.mirroring.alwaysOnTop": "Mindig legfelül",
+  "settings.mirroring.showOnAllSpaces": "Megjelenítés minden asztalon",
   "settings.mirroring.hoverInteractions": "Rámutatásos műveletek",
   "settings.mirroring.sensitivity": "Érzékenység",
   "settings.mirroring.sensitivity.edge": "Szél",

@@ -42,6 +42,7 @@ class SideControlWindowController {
             panel.contentView = hostingView
             
             self.window = panel
+            panel.collectionBehavior = parent.collectionBehavior
             parent.addChildWindow(panel, ordered: .above)
             
             // Slide right and fade in animation

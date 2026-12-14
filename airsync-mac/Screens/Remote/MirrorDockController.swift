@@ -20,6 +20,7 @@ final class MirrorDockController: ObservableObject {
 
     static let hoverHintKey = "mirrorDockHoverHint"
     static let alwaysOnTopKey = "mirrorAlwaysOnTop"
+    static let allSpacesKey = "mirrorShowOnAllSpaces"
 
     enum Sensitivity: String, CaseIterable { case edge, pressure }
 
@@ -37,6 +38,7 @@ final class MirrorDockController: ObservableObject {
     private let velocityWindow: TimeInterval = 0.1
 
     private weak var window: NSWindow?
+    private var originalBehavior: NSWindow.CollectionBehavior = []
     private var homeEdge: Edge?
     private var dragStart: (mouse: NSPoint, origin: NSPoint)?
     private var samples: [(time: TimeInterval, location: NSPoint)] = []
@@ -69,8 +71,9 @@ final class MirrorDockController: ObservableObject {
     }
 
     func attach(to window: NSWindow) {
+        if self.window !== window { originalBehavior = window.collectionBehavior }
         self.window = window
-        updateLevel()
+        updatePlacement()
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
         }
@@ -79,15 +82,24 @@ final class MirrorDockController: ObservableObject {
         }
     }
 
-    func updateLevel() {
+    func updatePlacement() {
+        guard let window else { return }
         let isOnTop = UserDefaults.standard.bool(forKey: Self.alwaysOnTopKey) || dockedEdge != nil || isHoverRevealed
-        window?.level = isOnTop ? .floating : .normal
+        window.level = isOnTop ? .floating : .normal
+
+        var behavior = originalBehavior
+        if UserDefaults.standard.bool(forKey: Self.allSpacesKey) || homeEdge != nil {
+            behavior.subtract([.moveToActiveSpace, .fullScreenPrimary, .fullScreenNone])
+            behavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary])
+        }
+        window.collectionBehavior = behavior
+        window.childWindows?.forEach { $0.collectionBehavior = behavior }
     }
 
     func dragBegan(at location: NSPoint, time: TimeInterval) {
         guard let window, dockedEdge == nil else { return }
         isHoverRevealed = false
-        updateLevel()
+        updatePlacement()
         previousApp = nil
         previousKeyWindow = nil
         stopTracking()
@@ -100,7 +112,10 @@ final class MirrorDockController: ObservableObject {
         guard let window, let start = dragStart else { return }
         let dx = location.x - start.mouse.x
         let dy = location.y - start.mouse.y
-        if abs(dx) > 3 || abs(dy) > 3 { homeEdge = nil }
+        if homeEdge != nil && (abs(dx) > 3 || abs(dy) > 3) {
+            homeEdge = nil
+            updatePlacement()
+        }
 
         var origin = NSPoint(x: start.origin.x + dx, y: start.origin.y + dy)
         if let visible = screen(for: window)?.visibleFrame {
@@ -148,7 +163,7 @@ final class MirrorDockController: ObservableObject {
         isHoverRevealed = byHover
         if !byHover { stopTracking() }
         hint.hide()
-        updateLevel()
+        updatePlacement()
         window.hasShadow = true
 
         var frame = window.frame
@@ -188,8 +203,8 @@ final class MirrorDockController: ObservableObject {
         let front = NSWorkspace.shared.frontmostApplication
         previousApp = front == .current ? nil : front
         previousKeyWindow = front == .current ? NSApp.keyWindow : nil
-        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func giveBackFocus() {
@@ -358,8 +373,8 @@ final class MirrorDockController: ObservableObject {
         reveal(animated: false)
         stopTracking()
         isHoverRevealed = false
-        updateLevel()
         homeEdge = nil
+        updatePlacement()
         previousApp = nil
         previousKeyWindow = nil
         isDragging = false
@@ -383,7 +398,7 @@ final class MirrorDockController: ObservableObject {
         pressure = 0
         isArmed = false
         isHoverRevealed = false
-        updateLevel()
+        updatePlacement()
         leftAreaAt = nil
         window.hasShadow = false
         move(to: dockedFrame(for: edge), animated: true)

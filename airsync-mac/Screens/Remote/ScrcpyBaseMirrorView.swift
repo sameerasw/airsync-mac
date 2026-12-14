@@ -35,6 +35,7 @@ struct ScrcpyBaseMirrorView: View {
     @StateObject private var dock = MirrorDockController()
     @AppStorage("showMirrorControls") private var showMirrorControls = true
     @AppStorage(MirrorDockController.alwaysOnTopKey) private var mirrorAlwaysOnTop = false
+    @AppStorage(MirrorDockController.allSpacesKey) private var mirrorOnAllSpaces = false
 
     private var safeRatio: CGFloat {
         if streamClient.videoWidth > 0 && streamClient.videoHeight > 0 {
@@ -209,8 +210,11 @@ struct ScrcpyBaseMirrorView: View {
             updateNavbarVisibility()
         }
         .onChange(of: mirrorAlwaysOnTop) { _, _ in
-            dock.updateLevel()
+            dock.updatePlacement()
             updateNavbarVisibility()
+        }
+        .onChange(of: mirrorOnAllSpaces) { _, _ in
+            dock.updatePlacement()
         }
         .onChange(of: dock.dockedEdge) { _, edge in
             if edge != nil { isHovering = false }

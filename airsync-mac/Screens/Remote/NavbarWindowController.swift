@@ -42,6 +42,7 @@ class NavbarWindowController {
             panel.contentView = hostingView
             
             self.window = panel
+            panel.collectionBehavior = parent.collectionBehavior
             parent.addChildWindow(panel, ordered: .above)
             
             // Slide down animation

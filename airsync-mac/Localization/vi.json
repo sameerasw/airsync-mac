@@ -134,6 +134,7 @@
   "settings.mirroring.lockedState": "Trạng thái khóa",
   "mirror.locked.unlockPhone": "Mở khóa điện thoại của bạn",
   "settings.mirroring.alwaysOnTop": "Luôn ở trên cùng",
+  "settings.mirroring.showOnAllSpaces": "Hiển thị trên mọi không gian",
   "settings.mirroring.hoverInteractions": "Tương tác khi di chuột",
   "settings.mirroring.sensitivity": "Độ nhạy",
   "settings.mirroring.sensitivity.edge": "Cạnh",

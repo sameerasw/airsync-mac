@@ -134,6 +134,7 @@
   "settings.mirroring.lockedState": "Gesperrter Zustand",
   "mirror.locked.unlockPhone": "Entsperre dein Telefon",
   "settings.mirroring.alwaysOnTop": "Immer im Vordergrund",
+  "settings.mirroring.showOnAllSpaces": "Auf allen Spaces anzeigen",
   "settings.mirroring.hoverInteractions": "Hover-Interaktionen",
   "settings.mirroring.sensitivity": "Empfindlichkeit",
   "settings.mirroring.sensitivity.edge": "Rand",
