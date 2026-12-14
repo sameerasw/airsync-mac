@@ -182,10 +182,13 @@ final class MirrorDockController: ObservableObject {
         }
         if time - lastPushTime > 0.25 { pressure = 0 }
         lastPushTime = time
-        pressure += max(0, edge == .left ? -deltaX : deltaX)
+        let push = max(0, edge == .left ? -deltaX : deltaX)
+        pressure += push
         if pressure >= requiredPressure {
+            MirrorHaptics.shared.tick()
             reveal(byHover: true)
         } else {
+            if push > 0 { MirrorHaptics.shared.rumble(intensity: pressure / requiredPressure, time: time) }
             showHint(edge, on: screen, at: mouse.y, progress: 0.35 + 0.65 * pressure / requiredPressure)
         }
     }
@@ -287,6 +290,7 @@ final class MirrorDockController: ObservableObject {
         switch sensitivity {
         case .edge:
             if fromEdge <= edgeDistance {
+                MirrorHaptics.shared.tick()
                 reveal(byHover: true)
             } else if fromEdge <= nearDistance {
                 showHint(edge, on: screen, at: mouse.y, progress: 0.2 + 0.8 * (1 - fromEdge / nearDistance))
