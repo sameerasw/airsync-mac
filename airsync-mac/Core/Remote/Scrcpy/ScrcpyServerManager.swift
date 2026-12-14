@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import AppKit
 
 enum ScrcpySessionState {
     case connecting
@@ -21,7 +22,6 @@ private nonisolated struct ScrcpyError: LocalizedError {
 
 private struct ScrcpyTarget {
     let serial: String
-    let isWireless: Bool
 }
 
 final class ScrcpyServerManager {
@@ -35,12 +35,16 @@ final class ScrcpyServerManager {
     private var currentSession: UUID?
     private var sessionTask: Task<Void, Never>?
     private var cleanup: (() -> Void)?
+    private var activeDevice: (adbPath: String, serial: String)?
+    private var audioSocket: ScrcpyAudioSocket?
+    private var isScreenOff = false
 
     func startMirroringSession(appState: AppState, streamClient: ScrcpyStreamClient, desktopMode: Bool = false, onState: @escaping (ScrcpySessionState) -> Void) -> UUID {
         teardown(streamClient: streamClient)
 
         let session = UUID()
         currentSession = session
+        isScreenOff = UserDefaults.standard.turnScreenOff
         sessionTask = Task {
             await run(session: session, appState: appState, streamClient: streamClient, desktopMode: desktopMode, onState: onState)
         }
@@ -56,10 +60,43 @@ final class ScrcpyServerManager {
         currentSession = nil
         sessionTask?.cancel()
         sessionTask = nil
+        disconnect(streamClient: streamClient)
+    }
+
+    private func disconnect(streamClient: ScrcpyStreamClient) {
         streamClient.disconnect()
         ScrcpyControlClient.shared.disconnect()
+        audioSocket?.close()
+        audioSocket = nil
+        activeDevice = nil
         cleanup?()
         cleanup = nil
+    }
+
+    func setScreenOff(_ off: Bool) {
+        guard currentSession != nil else { return }
+        isScreenOff = off
+        ScrcpyControlClient.shared.setDisplayPower(on: !off)
+    }
+
+    func importFiles(_ urls: [URL], streamClient: ScrcpyStreamClient) {
+        guard let device = activeDevice else { return }
+        Task {
+            for url in urls {
+                let isPackage = url.pathExtension.lowercased() == "apk"
+                let name = url.lastPathComponent
+                streamClient.notice = isPackage ? "Installing \(name)…" : "Copying \(name)…"
+                let arguments = isPackage ? ["install", "-r", url.path] : ["push", url.path, "/sdcard/Download/"]
+                do {
+                    try await runADB(device.adbPath, ["-s", device.serial] + arguments, timeout: 600)
+                    streamClient.notice = isPackage ? "Installed \(name)" : "Copied \(name) to Download"
+                } catch {
+                    streamClient.notice = isPackage ? "Couldn’t install \(name)" : "Couldn’t copy \(name)"
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+            streamClient.notice = nil
+        }
     }
 
     private func run(session: UUID, appState: AppState, streamClient: ScrcpyStreamClient, desktopMode: Bool, onState: @escaping (ScrcpySessionState) -> Void) async {
@@ -85,10 +122,7 @@ final class ScrcpyServerManager {
 
             guard session == currentSession else { return }
             print("[ScrcpyServerManager] Session interrupted: \(failure.message)")
-            streamClient.disconnect()
-            ScrcpyControlClient.shared.disconnect()
-            cleanup?()
-            cleanup = nil
+            disconnect(streamClient: streamClient)
 
             guard failure.canRetry, retries < maxRetries else {
                 onState(.failed(failure.message))
@@ -121,8 +155,10 @@ final class ScrcpyServerManager {
 
         var serverProcess: Process?
         let release = {
-            serverProcess?.terminate()
+            let process = serverProcess
             Task.detached {
+                try? await Task.sleep(for: .seconds(2))
+                process?.terminate()
                 _ = try? await runADB(adbPath, adb + ["forward", "--remove", "tcp:\(port)"])
                 _ = try? await runADB(adbPath, adb + ["shell", "pkill -f 'scid=\(scid)' ; true"])
             }
@@ -133,19 +169,22 @@ final class ScrcpyServerManager {
         }
         cleanup = release
 
+        let playsAudio = !UserDefaults.standard.noAudio
         var arguments = adb + [
             "shell", "CLASSPATH=\(serverRemotePath)",
             "app_process", "/", "com.genymobile.scrcpy.Server", serverVersion,
-            "scid=\(scid)", "tunnel_forward=true", "audio=false", "control=true",
-            "clipboard_autosync=false", "video_codec=h265", "max_fps=60",
-            "video_bit_rate=\(target.isWireless ? 6_000_000 : 8_000_000)"
+            "scid=\(scid)", "tunnel_forward=true", "control=true",
+            "audio=\(playsAudio)", "audio_codec=raw",
+            "stay_awake=\(UserDefaults.standard.stayAwake)",
+            "video_codec=h265", "max_fps=60",
+            "video_bit_rate=\(appState.scrcpyBitrate * 1_000_000)"
         ]
         if desktopMode {
             let dpi = UserDefaults.standard.scrcpyDesktopDpi
             arguments.append(dpi.isEmpty ? "new_display=1920x1080" : "new_display=1920x1080/\(dpi)")
             arguments.append("flex_display=true")
         } else {
-            arguments.append("max_size=1440")
+            arguments.append("max_size=\(appState.scrcpyResolution)")
         }
         serverProcess = try launchServer(adbPath, arguments)
 
@@ -154,7 +193,27 @@ final class ScrcpyServerManager {
             endedContinuation.finish()
         }
         try ensureCurrent(session)
-        ScrcpyControlClient.shared.connect(port: port)
+        if playsAudio {
+            let audio = ScrcpyAudioSocket()
+            audioSocket = audio
+            try await audio.start(port: port)
+            try ensureCurrent(session)
+        }
+        ScrcpyControlClient.shared.connect(port: port) { text in
+            DispatchQueue.main.async {
+                let pasteboard = NSPasteboard.general
+                guard !text.isEmpty, pasteboard.string(forType: .string) != text else { return }
+                pasteboard.clearContents()
+                pasteboard.setString(text, forType: .string)
+            }
+        }
+        if UserDefaults.standard.directKeyInput {
+            ScrcpyControlClient.shared.createKeyboard()
+        }
+        if isScreenOff {
+            ScrcpyControlClient.shared.setDisplayPower(on: false)
+        }
+        activeDevice = (adbPath, target.serial)
         return ended
     }
 
@@ -169,11 +228,11 @@ final class ScrcpyServerManager {
             }
             let mapped = appState.selectedWiredSerial ?? (appState.device?.deviceId).flatMap { appState.deviceAdbSerials[$0] }
             if let device = devices.first(where: { $0.serial == mapped }) ?? devices.first {
-                return ScrcpyTarget(serial: device.serial, isWireless: false)
+                return ScrcpyTarget(serial: device.serial)
             }
         }
         if appState.adbConnected && !appState.adbConnectedIP.isEmpty {
-            return ScrcpyTarget(serial: "\(appState.adbConnectedIP):\(appState.adbPort)", isWireless: true)
+            return ScrcpyTarget(serial: "\(appState.adbConnectedIP):\(appState.adbPort)")
         }
         throw ScrcpyError(message: "No ADB device detected. Please connect your device via USB or Wi-Fi.", canRetry: false)
     }

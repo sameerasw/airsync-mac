@@ -15,6 +15,7 @@ class ScrcpyStreamClient: ObservableObject {
     @Published var videoWidth: UInt32 = 0
     @Published var videoHeight: UInt32 = 0
     @Published var deviceName: String = "Device"
+    @Published var notice: String?
 
     let frames = ScrcpyFrameHub()
     private var socket: ScrcpyVideoSocket?

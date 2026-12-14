@@ -137,6 +137,22 @@ struct ScrcpyBaseMirrorView: View {
                 }
 
                 mainMirrorContent
+                    .dropDestination(for: URL.self) { urls, _ in
+                        ScrcpyServerManager.shared.importFiles(urls.filter(\.isFileURL), streamClient: streamClient)
+                        return isMirroring
+                    }
+                    .overlay(alignment: .bottom) {
+                        if let notice = streamClient.notice {
+                            Text(notice)
+                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .glassBoxIfAvailable(radius: 14)
+                                .padding(12)
+                        }
+                    }
                     .animation(.easeInOut(duration: 1.25), value: isMirroring)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .top) {
@@ -279,7 +295,10 @@ struct ScrcpyBaseMirrorView: View {
         window.titleVisibility = NSWindow.TitleVisibility.hidden
         window.isMovableByWindowBackground = false
         window.isRestorable = false
-        window.level = .floating
+        window.level = UserDefaults.standard.scrcpyOnTop ? .floating : .normal
+        if !desktopMode && UserDefaults.standard.manualPosition {
+            applyManualPosition(to: window)
+        }
 
         window.standardWindowButton(.closeButton)?.isHidden = true
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
@@ -294,6 +313,12 @@ struct ScrcpyBaseMirrorView: View {
 
         observeWindow(window)
         self.isWindowActive = window.isKeyWindow
+    }
+
+    private func applyManualPosition(to window: NSWindow) {
+        let coordinates = UserDefaults.standard.manualPositionCoords.compactMap { Double($0) }
+        guard coordinates.count == 2, let screen = NSScreen.screens.first else { return }
+        window.setFrameTopLeftPoint(NSPoint(x: coordinates[0], y: screen.frame.maxY - coordinates[1]))
     }
 
     private func observeWindow(_ window: NSWindow) {

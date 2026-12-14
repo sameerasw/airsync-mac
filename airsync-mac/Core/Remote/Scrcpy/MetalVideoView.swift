@@ -34,62 +34,196 @@ struct MetalVideoView: NSViewRepresentable {
     class ScrcpyMTKView: MTKView {
         var streamClient: ScrcpyStreamClient?
         
+        private var isPinching = false
+        private var heldKeys: [UInt8] = []
+        private var keyObserver: NSObjectProtocol?
+
+        private var usesDirectKeyboard: Bool { UserDefaults.standard.directKeyInput }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let keyObserver {
+                NotificationCenter.default.removeObserver(keyObserver)
+                self.keyObserver = nil
+            }
+            guard let window else { return }
+            keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.releaseKeys() }
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.window?.makeFirstResponder(self)
+            }
+        }
+
+        override func resignFirstResponder() -> Bool {
+            releaseKeys()
+            return super.resignFirstResponder()
+        }
+
+        private func releaseKeys() {
+            guard usesDirectKeyboard else { return }
+            heldKeys = []
+            ScrcpyControlClient.shared.sendKeyboardReport(modifiers: 0, keys: [])
+        }
+
         override func mouseDown(with event: NSEvent) {
             window?.makeFirstResponder(self)
+            isPinching = event.modifierFlags.contains(.option)
             sendTouchEvent(action: 0, event: event)
         }
-        override func mouseUp(with event: NSEvent) { sendTouchEvent(action: 1, event: event) }
+        override func mouseUp(with event: NSEvent) {
+            sendTouchEvent(action: 1, event: event)
+            isPinching = false
+        }
         override func mouseDragged(with event: NSEvent) { sendTouchEvent(action: 2, event: event) }
-        
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard event.type == .keyDown,
+                  window?.firstResponder === self,
+                  event.modifierFlags.contains(.command),
+                  !event.modifierFlags.contains(.control),
+                  !Self.macShortcutKeys.contains(event.keyCode) else {
+                return super.performKeyEquivalent(with: event)
+            }
+            if !runShortcut(event) { tapCombination(event) }
+            return true
+        }
+
+        private static let macShortcutKeys: Set<UInt16> = [12, 13, 46, 43, 48, 49, 50, 11]
+
+        private func runShortcut(_ event: NSEvent) -> Bool {
+            let shift = event.modifierFlags.contains(.shift)
+            let control = ScrcpyControlClient.shared
+
+            switch event.keyCode {
+            case 31: ScrcpyServerManager.shared.setScreenOff(!shift)
+            case 4: control.tapKey(3)
+            case 51: control.tapKey(4)
+            case 1: control.tapKey(187)
+            case 35: control.tapKey(26)
+            case 126: control.tapKey(24)
+            case 125: control.tapKey(25)
+            case 15: control.rotateDevice()
+            case 45: shift ? control.collapsePanels() : control.expandNotifications()
+            case 9:
+                guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return false }
+                control.setClipboard(text, paste: true)
+            default:
+                return false
+            }
+            return true
+        }
+
+        private func tapCombination(_ event: NSEvent) {
+            let swap = UserDefaults.standard.swapCmdAndCtrl
+            if usesDirectKeyboard {
+                guard let usage = hidUsage(for: event.keyCode) else { return }
+                let held = modifierBits(event.modifierFlags)
+                ScrcpyControlClient.shared.sendKeyboardReport(modifiers: held | (swap ? 0x01 : 0x08), keys: heldKeys + [usage])
+                ScrcpyControlClient.shared.sendKeyboardReport(modifiers: held, keys: heldKeys)
+            } else if let keycode = androidKeycode(for: event.keyCode) {
+                let meta = metaState(event.modifierFlags)
+                ScrcpyControlClient.shared.sendKeyEvent(action: 0, keycode: keycode, metaState: meta)
+                ScrcpyControlClient.shared.sendKeyEvent(action: 1, keycode: keycode, metaState: meta)
+            }
+        }
+
+        private func modifierBits(_ flags: NSEvent.ModifierFlags) -> UInt8 {
+            var bits: UInt8 = 0
+            if flags.contains(.control) { bits |= UserDefaults.standard.swapCmdAndCtrl ? 0x08 : 0x01 }
+            if flags.contains(.shift) { bits |= 0x02 }
+            if flags.contains(.option) { bits |= 0x04 }
+            return bits
+        }
+
+        private func metaState(_ flags: NSEvent.ModifierFlags) -> UInt32 {
+            let swap = UserDefaults.standard.swapCmdAndCtrl
+            var state: UInt32 = 0
+            if flags.contains(.shift) { state |= 0x01 }
+            if flags.contains(.option) { state |= 0x02 }
+            if flags.contains(.capsLock) { state |= 0x100000 }
+            if flags.contains(.control) { state |= swap ? 0x10000 : 0x1000 }
+            if flags.contains(.command) { state |= swap ? 0x1000 : 0x10000 }
+            return state
+        }
+
+        override func flagsChanged(with event: NSEvent) {
+            guard usesDirectKeyboard else {
+                super.flagsChanged(with: event)
+                return
+            }
+            var keys = heldKeys
+            if event.keyCode == 57 { keys.append(0x39) }
+            ScrcpyControlClient.shared.sendKeyboardReport(modifiers: modifierBits(event.modifierFlags), keys: keys)
+            if event.keyCode == 57 {
+                ScrcpyControlClient.shared.sendKeyboardReport(modifiers: modifierBits(event.modifierFlags), keys: heldKeys)
+            }
+        }
+
         // Keyboard event handling
         override func keyDown(with event: NSEvent) {
-            if let keycode = androidKeycode(for: event.keyCode) {
-                var metaState: UInt32 = 0
-                let flags = event.modifierFlags
-                let swap = UserDefaults.standard.swapCmdAndCtrl
-                
-                if flags.contains(.shift) { metaState |= 0x01 }
-                if flags.contains(.option) { metaState |= 0x02 }
-                if flags.contains(.capsLock) { metaState |= 0x100000 }
-                
-                if swap {
-                    if flags.contains(.control) { metaState |= 0x10000 } // Control -> Meta
-                    if flags.contains(.command) { metaState |= 0x1000 }  // Command -> Control
-                } else {
-                    if flags.contains(.control) { metaState |= 0x1000 }
-                    if flags.contains(.command) { metaState |= 0x10000 }
-                }
-                
-                ScrcpyControlClient.shared.sendKeyEvent(action: 0, keycode: keycode, metaState: metaState)
+            if usesDirectKeyboard, let usage = hidUsage(for: event.keyCode) {
+                guard !event.isARepeat else { return }
+                heldKeys.append(usage)
+                ScrcpyControlClient.shared.sendKeyboardReport(modifiers: modifierBits(event.modifierFlags), keys: heldKeys)
+            } else if let keycode = androidKeycode(for: event.keyCode) {
+                ScrcpyControlClient.shared.sendKeyEvent(action: 0, keycode: keycode, metaState: metaState(event.modifierFlags))
             } else {
                 super.keyDown(with: event)
             }
         }
-        
+
         override func keyUp(with event: NSEvent) {
-            if let keycode = androidKeycode(for: event.keyCode) {
-                var metaState: UInt32 = 0
-                let flags = event.modifierFlags
-                let swap = UserDefaults.standard.swapCmdAndCtrl
-                
-                if flags.contains(.shift) { metaState |= 0x01 }
-                if flags.contains(.option) { metaState |= 0x02 }
-                if flags.contains(.capsLock) { metaState |= 0x100000 }
-                
-                if swap {
-                    if flags.contains(.control) { metaState |= 0x10000 } // Control -> Meta
-                    if flags.contains(.command) { metaState |= 0x1000 }  // Command -> Control
-                } else {
-                    if flags.contains(.control) { metaState |= 0x1000 }
-                    if flags.contains(.command) { metaState |= 0x10000 }
-                }
-                
-                ScrcpyControlClient.shared.sendKeyEvent(action: 1, keycode: keycode, metaState: metaState)
+            if usesDirectKeyboard, let usage = hidUsage(for: event.keyCode) {
+                heldKeys.removeAll { $0 == usage }
+                ScrcpyControlClient.shared.sendKeyboardReport(modifiers: modifierBits(event.modifierFlags), keys: heldKeys)
+            } else if let keycode = androidKeycode(for: event.keyCode) {
+                ScrcpyControlClient.shared.sendKeyEvent(action: 1, keycode: keycode, metaState: metaState(event.modifierFlags))
             } else {
                 super.keyUp(with: event)
             }
         }
-        
+
+        private func hidUsage(for macKeycode: UInt16) -> UInt8? {
+            switch macKeycode {
+            case 36: return 0x28
+            case 53: return 0x29
+            case 51: return 0x2A
+            case 48: return 0x2B
+            case 49: return 0x2C
+            case 117: return 0x4C
+            case 115: return 0x4A
+            case 119: return 0x4D
+            case 116: return 0x4B
+            case 121: return 0x4E
+            case 124: return 0x4F
+            case 123: return 0x50
+            case 125: return 0x51
+            case 126: return 0x52
+            case 10: return 0x64
+            default: break
+            }
+            guard let keycode = androidKeycode(for: macKeycode) else { return nil }
+            switch keycode {
+            case 29...54: return UInt8(keycode - 29 + 0x04)
+            case 8...16: return UInt8(keycode - 8 + 0x1E)
+            case 7: return 0x27
+            case 69: return 0x2D
+            case 81: return 0x2E
+            case 71: return 0x2F
+            case 72: return 0x30
+            case 73: return 0x31
+            case 74: return 0x33
+            case 75: return 0x34
+            case 68: return 0x35
+            case 55: return 0x36
+            case 56: return 0x37
+            case 76: return 0x38
+            default: return nil
+            }
+        }
+
         private func androidKeycode(for macKeycode: UInt16) -> UInt32? {
             let swap = UserDefaults.standard.swapCmdAndCtrl
             switch macKeycode {
@@ -243,12 +377,17 @@ struct MetalVideoView: NSViewRepresentable {
             let x = UInt32(max(0, min(1.0, point.x / bounds.width)) * Double(client.videoWidth))
             let y = UInt32(max(0, min(1.0, 1.0 - (point.y / bounds.height))) * Double(client.videoHeight))
             
-            ScrcpyControlClient.shared.sendTouchEvent(
-                action: action,
-                x: x, y: y,
-                width: UInt16(client.videoWidth),
-                height: UInt16(client.videoHeight)
-            )
+            let width = UInt16(client.videoWidth)
+            let height = UInt16(client.videoHeight)
+            guard isPinching else {
+                ScrcpyControlClient.shared.sendTouchEvent(action: action, x: x, y: y, width: width, height: height)
+                return
+            }
+
+            let mirroredX = client.videoWidth - min(x, client.videoWidth)
+            let mirroredY = client.videoHeight - min(y, client.videoHeight)
+            ScrcpyControlClient.shared.sendTouchEvent(action: action, x: x, y: y, width: width, height: height, pointerId: ScrcpyControlClient.firstFinger)
+            ScrcpyControlClient.shared.sendTouchEvent(action: action, x: mirroredX, y: mirroredY, width: width, height: height, pointerId: ScrcpyControlClient.secondFinger)
         }
         
         override var acceptsFirstResponder: Bool { true }
