@@ -35,6 +35,7 @@ struct MirroringSettingsView: View {
     @AppStorage(MirrorDockController.hoverHintKey) private var dockHoverHint = false
     @AppStorage(MirrorDockController.alwaysOnTopKey) private var mirrorAlwaysOnTop = false
     @AppStorage(MirrorDockController.allSpacesKey) private var mirrorOnAllSpaces = false
+    @AppStorage(MirrorDockController.pressureKey) private var dockPressure = MirrorDockController.defaultPressure
 
     var body: some View {
         ScrollView {
@@ -110,6 +111,16 @@ struct MirroringSettingsView: View {
                         .labelsHidden()
                         .pickerStyle(.segmented)
                         .fixedSize()
+                    }
+
+                    if dockSensitivity == .pressure {
+                        HStack {
+                            Label(L("settings.mirroring.sensitivity.pressure"), systemImage: "hand.point.up.left")
+                            Spacer()
+                            Slider(value: $dockPressure, in: MirrorDockController.pressureRange)
+                                .focusable(false)
+                                .frame(maxWidth: 150)
+                        }
                     }
 
                     SettingsToggleView(

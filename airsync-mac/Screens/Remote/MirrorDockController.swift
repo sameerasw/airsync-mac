@@ -21,6 +21,9 @@ final class MirrorDockController: ObservableObject {
     static let hoverHintKey = "mirrorDockHoverHint"
     static let alwaysOnTopKey = "mirrorAlwaysOnTop"
     static let allSpacesKey = "mirrorShowOnAllSpaces"
+    static let pressureKey = "mirrorDockPressure"
+    static let pressureRange: ClosedRange<Double> = 100...600
+    static let defaultPressure: Double = 240
 
     enum Sensitivity: String, CaseIterable { case edge, pressure }
 
@@ -60,7 +63,13 @@ final class MirrorDockController: ObservableObject {
     private let hint = MirrorDockHint()
     private let edgeDistance: CGFloat = 2
     private let edgeArmDistance: CGFloat = 40
-    private let requiredPressure: CGFloat = 240
+    private var requiredPressure: CGFloat {
+        let stored = UserDefaults.standard.object(forKey: Self.pressureKey) as? Double ?? Self.defaultPressure
+        return min(Self.pressureRange.upperBound, max(Self.pressureRange.lowerBound, stored))
+    }
+    private let maxPushPerEvent: CGFloat = 20
+    private let settleDelay: TimeInterval = 0.25
+    private var reachedEdgeAt: TimeInterval?
 
     private var hoverInteractions: Bool {
         UserDefaults.standard.bool(forKey: Self.hoverInteractionsKey)
@@ -178,11 +187,17 @@ final class MirrorDockController: ObservableObject {
         let isLevel = mouse.y >= window.frame.minY - 40 && mouse.y <= window.frame.maxY + 40
         guard isLevel, distance(from: mouse, to: edge, of: screen.frame) <= edgeDistance else {
             pressure = 0
+            reachedEdgeAt = nil
             return
         }
+        guard let reachedEdgeAt else {
+            reachedEdgeAt = time
+            return
+        }
+        guard time - reachedEdgeAt >= settleDelay else { return }
         if time - lastPushTime > 0.25 { pressure = 0 }
         lastPushTime = time
-        let push = max(0, edge == .left ? -deltaX : deltaX)
+        let push = min(maxPushPerEvent, max(0, edge == .left ? -deltaX : deltaX))
         pressure += push
         if pressure >= requiredPressure {
             MirrorHaptics.shared.tick()
@@ -300,8 +315,10 @@ final class MirrorDockController: ObservableObject {
         case .pressure:
             if fromEdge > edgeDistance {
                 pressure = 0
+                reachedEdgeAt = nil
                 hint.hide()
             } else {
+                if reachedEdgeAt == nil { reachedEdgeAt = time }
                 if time - lastPushTime > 0.25 { pressure = 0 }
                 showHint(edge, on: screen, at: mouse.y, progress: 0.35 + 0.65 * pressure / requiredPressure)
             }
@@ -400,6 +417,7 @@ final class MirrorDockController: ObservableObject {
         dockedEdge = edge
         peek = .hidden
         pressure = 0
+        reachedEdgeAt = nil
         isArmed = false
         isHoverRevealed = false
         updatePlacement()
