@@ -38,6 +38,8 @@ extension WebSocketServer {
             handleNotificationUpdate(message)
         case .status:
             handleStatusUpdate(message)
+        case .lockStatus:
+            handleLockStatus(message)
         case .dismissalResponse:
             handleDismissalResponse(message)
         case .mediaControlResponse:
@@ -75,6 +77,14 @@ extension WebSocketServer {
     }
 
     // MARK: - Private Handlers
+
+    private func handleLockStatus(_ message: Message) {
+        guard let dict = message.data.value as? [String: Any],
+              let isLocked = dict["isLocked"] as? Bool else { return }
+        DispatchQueue.main.async {
+            AppState.shared.isAndroidLocked = isLocked
+        }
+    }
 
     /// Processes initial device handshake.
     /// Handles device registration, wallpaper syncing, and IP conflict resolution for local network priority.
@@ -121,6 +131,10 @@ extension WebSocketServer {
                 adbPorts: adbPorts,
                 deviceId: deviceId
             )
+
+            if let isLocked = dict["isLocked"] as? Bool {
+                AppState.shared.isAndroidLocked = isLocked
+            }
 
             if let base64 = dict["wallpaper"] as? String {
                 AppState.shared.currentDeviceWallpaperBase64 = base64
@@ -901,7 +915,8 @@ extension WebSocketServer {
             exactDeviceName: exactDeviceName,
             isPlusSubscription: isPlusSubscription,
             version: appVersion,
-            savedAppPackages: savedAppPackages
+            savedAppPackages: savedAppPackages,
+            isLocked: ScreenLockMonitor.shared.isLocked
         )
 
         do {

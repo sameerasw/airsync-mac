@@ -24,6 +24,12 @@ struct SidebarView: View {
                 Text(truncated)
                     .font(.title3)
 
+                if appState.device != nil && appState.isAndroidLocked {
+                    Image(systemName: "lock.fill")
+                        .foregroundStyle(.secondary)
+                        .transition(.scale.combined(with: .opacity))
+                }
+
                 if let wifiDevice = discoveryManager.availableWifiDeviceForCurrentBLE {
                     GlassButtonView(
                         label: "Switch",
@@ -50,6 +56,7 @@ struct SidebarView: View {
 
         }
         .animation(.easeInOut(duration: 0.5), value: appState.status != nil)
+        .animation(.easeInOut(duration: 0.2), value: appState.isAndroidLocked)
         .frame(minWidth: 250, minHeight: 400)
         .safeAreaInset(edge: .bottom) {
 

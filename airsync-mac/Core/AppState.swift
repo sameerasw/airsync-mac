@@ -224,7 +224,11 @@ class AppState: ObservableObject {
 
         // Cleanup stale WebDAV mounts from previous sessions
         WebDAVManager.shared.unmount()
+
+        ScreenLockMonitor.shared.start()
     }
+
+    @Published var isAndroidLocked: Bool = false
 
     @Published var minAndroidVersion = Bundle.main.infoDictionary?["AndroidVersion"] as? String ?? "2.0.0"
 
@@ -243,6 +247,7 @@ class AppState: ObservableObject {
                     WebDAVManager.shared.mount(ipAddress: newDevice.ipAddress, port: 9081, volumeName: newDevice.name)
                 }
             } else {
+                isAndroidLocked = false
                 recentApps = []
                 WebDAVManager.shared.unmount()
             }
