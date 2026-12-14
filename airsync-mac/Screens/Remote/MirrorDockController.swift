@@ -16,7 +16,9 @@ final class MirrorDockController: ObservableObject {
     static let hoverInteractionsKey = "mirrorDockHoverInteractions"
     static let sensitivityKey = "mirrorDockSensitivity"
 
-    enum Sensitivity: String, CaseIterable { case nearby, edge, pressure }
+    static let hoverHintKey = "mirrorDockHoverHint"
+
+    enum Sensitivity: String, CaseIterable { case edge, pressure }
 
     private enum Peek { case hidden, near, hovered }
 
@@ -51,6 +53,7 @@ final class MirrorDockController: ObservableObject {
     private var previousApp: NSRunningApplication?
     private weak var previousKeyWindow: NSWindow?
 
+    private let hint = MirrorDockHint()
     private let edgeDistance: CGFloat = 2
     private let edgeArmDistance: CGFloat = 40
     private let requiredPressure: CGFloat = 240
@@ -60,7 +63,7 @@ final class MirrorDockController: ObservableObject {
     }
 
     private var sensitivity: Sensitivity {
-        UserDefaults.standard.string(forKey: Self.sensitivityKey).flatMap(Sensitivity.init) ?? .nearby
+        UserDefaults.standard.string(forKey: Self.sensitivityKey).flatMap(Sensitivity.init) ?? .edge
     }
 
     func attach(to window: NSWindow) {
@@ -137,6 +140,7 @@ final class MirrorDockController: ObservableObject {
         leftAreaAt = nil
         isHoverRevealed = byHover
         if !byHover { stopTracking() }
+        hint.hide()
         window.level = byHover || hoverInteractions ? .floating : levelBeforeDock
         window.hasShadow = true
 
@@ -159,7 +163,17 @@ final class MirrorDockController: ObservableObject {
         pressure += max(0, edge == .left ? -deltaX : deltaX)
         if pressure >= requiredPressure {
             reveal(byHover: true)
+        } else {
+            showHint(edge, on: screen, at: mouse.y, progress: 0.35 + 0.65 * pressure / requiredPressure)
         }
+    }
+
+    private func showHint(_ edge: Edge, on screen: NSScreen, at y: CGFloat, progress: CGFloat) {
+        guard UserDefaults.standard.bool(forKey: Self.hoverHintKey) else {
+            hint.hide()
+            return
+        }
+        hint.show(on: screen, edge: edge, at: y, progress: progress)
     }
 
     private func takeFocus() {
@@ -191,29 +205,21 @@ final class MirrorDockController: ObservableObject {
 
     func pointerMoved(to mouse: NSPoint, time: TimeInterval, isPressed: Bool) {
         if let edge = dockedEdge {
-            trackDocked(edge, mouse: mouse, isPressed: isPressed)
+            trackDocked(edge, mouse: mouse, time: time, isPressed: isPressed)
         } else if isHoverRevealed {
             trackRevealed(mouse: mouse, time: time, isPressed: isPressed)
         }
     }
 
-    private func trackDocked(_ edge: Edge, mouse: NSPoint, isPressed: Bool) {
+    private func trackDocked(_ edge: Edge, mouse: NSPoint, time: TimeInterval, isPressed: Bool) {
         guard let window, let screen = dockScreen else { return }
         let isLevel = mouse.y >= window.frame.minY - 40 && mouse.y <= window.frame.maxY + 40
 
-        if hoverInteractions && sensitivity != .nearby {
-            let fromEdge = distance(from: mouse, to: edge, of: screen.frame)
-            if peek != .hidden {
-                peek = .hidden
-                move(to: dockedFrame(for: edge), animated: true)
-            }
-            if !isArmed {
-                if !(isLevel && fromEdge <= edgeArmDistance) { isArmed = true }
-            } else if sensitivity == .edge && !isPressed && isLevel && fromEdge <= edgeDistance {
-                reveal(byHover: true)
-            }
+        if hoverInteractions {
+            trackEdge(edge, on: screen, mouse: mouse, time: time, isLevel: isLevel, isPressed: isPressed)
             return
         }
+        hint.hide()
 
         let distance = distance(from: mouse, to: edge, of: screen.visibleFrame)
         let isNear = isLevel && distance <= nearDistance
@@ -233,14 +239,47 @@ final class MirrorDockController: ObservableObject {
             next = .near
         }
 
-        if next == .hovered && hoverInteractions {
-            reveal(byHover: true)
-            return
-        }
         guard next != peek else { return }
         peek = next
         window.hasShadow = next != .hidden
         move(to: dockedFrame(for: edge), animated: true)
+    }
+
+    private func trackEdge(_ edge: Edge, on screen: NSScreen, mouse: NSPoint, time: TimeInterval, isLevel: Bool, isPressed: Bool) {
+        if peek != .hidden {
+            peek = .hidden
+            move(to: dockedFrame(for: edge), animated: true)
+        }
+
+        let fromEdge = distance(from: mouse, to: edge, of: screen.frame)
+        if !isArmed {
+            if !(isLevel && fromEdge <= edgeArmDistance) { isArmed = true }
+            hint.hide()
+            return
+        }
+        guard isLevel, !isPressed else {
+            hint.hide()
+            return
+        }
+
+        switch sensitivity {
+        case .edge:
+            if fromEdge <= edgeDistance {
+                reveal(byHover: true)
+            } else if fromEdge <= nearDistance {
+                showHint(edge, on: screen, at: mouse.y, progress: 0.2 + 0.8 * (1 - fromEdge / nearDistance))
+            } else {
+                hint.hide()
+            }
+        case .pressure:
+            if fromEdge > edgeDistance {
+                pressure = 0
+                hint.hide()
+            } else {
+                if time - lastPushTime > 0.25 { pressure = 0 }
+                showHint(edge, on: screen, at: mouse.y, progress: 0.35 + 0.65 * pressure / requiredPressure)
+            }
+        }
     }
 
     private func trackRevealed(mouse: NSPoint, time: TimeInterval, isPressed: Bool) {
@@ -263,7 +302,7 @@ final class MirrorDockController: ObservableObject {
 
     private func startTracking() {
         guard pointerTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.pointerMoved(to: NSEvent.mouseLocation, time: ProcessInfo.processInfo.systemUptime, isPressed: NSEvent.pressedMouseButtons != 0)
             }
@@ -286,6 +325,7 @@ final class MirrorDockController: ObservableObject {
     }
 
     private func stopTracking() {
+        hint.hide()
         pointerTimer?.invalidate()
         pointerTimer = nil
         pushMonitors.forEach { NSEvent.removeMonitor($0) }

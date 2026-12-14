@@ -31,7 +31,8 @@ struct MirroringSettingsView: View {
     @AppStorage("showMirrorControls") private var showMirrorControls = true
     @AppStorage("showMirrorLockedState") private var showMirrorLockedState = false
     @AppStorage(MirrorDockController.hoverInteractionsKey) private var dockHoverInteractions = false
-    @AppStorage(MirrorDockController.sensitivityKey) private var dockSensitivity = MirrorDockController.Sensitivity.nearby
+    @AppStorage(MirrorDockController.sensitivityKey) private var dockSensitivity = MirrorDockController.Sensitivity.edge
+    @AppStorage(MirrorDockController.hoverHintKey) private var dockHoverHint = false
 
     var body: some View {
         ScrollView {
@@ -96,6 +97,12 @@ struct MirroringSettingsView: View {
                         .pickerStyle(.segmented)
                         .fixedSize()
                     }
+
+                    SettingsToggleView(
+                        name: L("settings.mirroring.hoverHint"),
+                        icon: "drop",
+                        isOn: $dockHoverHint
+                    )
                 }
             }
             .padding()
