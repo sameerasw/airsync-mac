@@ -32,6 +32,7 @@ struct ScrcpyBaseMirrorView: View {
     @State private var isWindowActive = false
     @State private var navbarController = NavbarWindowController()
     @State private var sideController = SideControlWindowController()
+    @StateObject private var dock = MirrorDockController()
     @AppStorage("showMirrorControls") private var showMirrorControls = true
 
     private var safeRatio: CGFloat {
@@ -130,7 +131,7 @@ struct ScrcpyBaseMirrorView: View {
                         .clipped()
                         .transition(.opacity)
                         .onHover { hovering in
-                            if !hovering {
+                            if !hovering && !dock.isDragging {
                                 withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
                                     isHovering = false
                                     updateWindowUI(isHovering: false)
@@ -164,7 +165,7 @@ struct ScrcpyBaseMirrorView: View {
                                 .frame(height: 6)
                                 .contentShape(Rectangle())
                                 .onHover { hovering in
-                                    if hovering {
+                                    if hovering && dock.dockedEdge == nil {
                                         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
                                             isHovering = true
                                             updateWindowUI(isHovering: true)
@@ -206,6 +207,11 @@ struct ScrcpyBaseMirrorView: View {
         .onChange(of: showMirrorControls) { _, _ in
             updateNavbarVisibility()
         }
+        .onChange(of: dock.dockedEdge) { _, edge in
+            if edge != nil { isHovering = false }
+            updateNavbarVisibility()
+            if edge == nil { focusMirrorView() }
+        }
         .onChange(of: streamClient.videoWidth) { _, newValue in
             updateWindowConstraints(width: newValue, height: streamClient.videoHeight)
         }
@@ -216,6 +222,11 @@ struct ScrcpyBaseMirrorView: View {
             currentWindow?.title = newValue
         }
         .frame(minWidth: isDesktopResizeEnabled ? 400 : 200, minHeight: isDesktopResizeEnabled ? 250 : 300)
+        .overlay {
+            if let edge = dock.dockedEdge {
+                MirrorDockHandle(edge: edge, dock: dock)
+            }
+        }
         .ignoresSafeArea()
         .onDisappear {
             navbarController.hide()
@@ -239,7 +250,9 @@ struct ScrcpyBaseMirrorView: View {
 
     private var headerView: some View {
         ZStack {
-            if #available(macOS 15.0, *) {
+            if !desktopMode {
+                MirrorDragArea(dock: dock)
+            } else if #available(macOS 15.0, *) {
                 Color.clear
                     .contentShape(Rectangle())
                     .gesture(WindowDragGesture())
@@ -254,6 +267,7 @@ struct ScrcpyBaseMirrorView: View {
 
                 Spacer()
             }
+            .allowsHitTesting(false)
         }
         .frame(height: 36)
         .background(Color.clear)
@@ -314,6 +328,7 @@ struct ScrcpyBaseMirrorView: View {
             window.contentAspectRatio = NSSize(width: CGFloat(streamClient.videoWidth), height: CGFloat(streamClient.videoHeight))
         }
 
+        if !desktopMode { dock.attach(to: window) }
         observeWindow(window)
         self.isWindowActive = window.isKeyWindow
     }
@@ -337,6 +352,7 @@ struct ScrcpyBaseMirrorView: View {
 
         windowObservers = [
             observe(NSWindow.willCloseNotification) { _ in
+                dock.reset()
                 if desktopMode {
                     AppState.shared.isNativeDesktopMirroring = false
                 } else {
@@ -352,9 +368,13 @@ struct ScrcpyBaseMirrorView: View {
                 navbarController.updatePosition(parent: window)
                 sideController.updatePosition(parent: window)
                 if isDesktopResizeEnabled { scheduleDisplayResize(window) }
+                dock.reposition()
             },
             observe(NSWindow.didBecomeKeyNotification) { _ in isWindowActive = true },
-            observe(NSWindow.didResignKeyNotification) { _ in isWindowActive = false }
+            observe(NSWindow.didResignKeyNotification) { _ in
+                isWindowActive = false
+                dock.windowResignedKey()
+            }
         ]
     }
 
@@ -372,7 +392,7 @@ struct ScrcpyBaseMirrorView: View {
 
     private func updateWindowUI(isHovering: Bool) {
         guard let window = currentWindow else { return }
-        window.isMovable = isHovering
+        window.isMovable = desktopMode && isHovering
 
         window.standardWindowButton(.closeButton)?.isHidden = !isHovering
         window.standardWindowButton(.miniaturizeButton)?.isHidden = !isHovering
@@ -408,9 +428,17 @@ struct ScrcpyBaseMirrorView: View {
         isMirroring = false
     }
 
+    private func focusMirrorView() {
+        func find(in view: NSView) -> MTKView? {
+            view as? MTKView ?? view.subviews.lazy.compactMap { find(in: $0) }.first
+        }
+        guard let window = currentWindow, let content = window.contentView, let mirrorView = find(in: content) else { return }
+        window.makeFirstResponder(mirrorView)
+    }
+
     private func updateNavbarVisibility() {
         guard let window = currentWindow else { return }
-        if isWindowActive && isMirroring && showMirrorControls {
+        if isWindowActive && isMirroring && showMirrorControls && dock.dockedEdge == nil {
             navbarController.show(parent: window, isMirroring: isMirroring)
             sideController.show(parent: window, isMirroring: isMirroring)
         } else {
