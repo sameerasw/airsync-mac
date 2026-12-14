@@ -29,6 +29,7 @@ struct MirroringSettingsView: View {
 
     @AppStorage("swapCmdAndCtrl") private var swapCmdAndCtrl = true
     @AppStorage("showMirrorControls") private var showMirrorControls = true
+    @AppStorage("showMirrorLockedState") private var showMirrorLockedState = false
 
     var body: some View {
         ScrollView {
@@ -66,6 +67,12 @@ struct MirroringSettingsView: View {
                     name: L("settings.mirroring.showMirrorControls"),
                     icon: "sidebar.left",
                     isOn: $showMirrorControls
+                )
+
+                SettingsToggleView(
+                    name: L("settings.mirroring.lockedState"),
+                    icon: "lock.iphone",
+                    isOn: $showMirrorLockedState
                 )
             }
             .padding()

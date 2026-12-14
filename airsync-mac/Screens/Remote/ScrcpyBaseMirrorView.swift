@@ -53,6 +53,9 @@ struct ScrcpyBaseMirrorView: View {
     private var metalView: some View {
         MetalVideoView(streamClient: streamClient)
             .aspectRatio(safeRatio, contentMode: .fit)
+            .overlay {
+                if !desktopMode { LockedMirrorOverlay() }
+            }
             .cornerRadius(contentCornerRadius)
             .padding(.top, isHovering ? 8 : 0)
             .padding(.horizontal, isHovering ? 8 : 0)

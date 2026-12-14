@@ -131,6 +131,7 @@
   "settings.mirroring.androidMirroring": "Android mirroring settings",
   "settings.mirroring.swapCmdCtrl": "Swap ⌘ and ⌃ (macOS familiar)",
   "settings.mirroring.showMirrorControls": "Show navigation buttons (⌘B)",
+  "settings.mirroring.lockedState": "Estat bloquejat",
   "quickshare.copy": "Copy to clipboard",
   "settings.menubar.showInMenubar": "Show in menubar",
   "settings.menubar.showInMenubar.disabledInfo": "Menu bar item cannot be hidden when Dock icon is hidden to keep AirSync accessible.",
