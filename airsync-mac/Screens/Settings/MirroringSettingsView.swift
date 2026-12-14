@@ -30,6 +30,8 @@ struct MirroringSettingsView: View {
     @AppStorage("swapCmdAndCtrl") private var swapCmdAndCtrl = true
     @AppStorage("showMirrorControls") private var showMirrorControls = true
     @AppStorage("showMirrorLockedState") private var showMirrorLockedState = false
+    @AppStorage(MirrorDockController.hoverInteractionsKey) private var dockHoverInteractions = false
+    @AppStorage(MirrorDockController.sensitivityKey) private var dockSensitivity = MirrorDockController.Sensitivity.nearby
 
     var body: some View {
         ScrollView {
@@ -74,6 +76,27 @@ struct MirroringSettingsView: View {
                     icon: "lock.iphone",
                     isOn: $showMirrorLockedState
                 )
+
+                SettingsToggleView(
+                    name: L("settings.mirroring.hoverInteractions"),
+                    icon: "cursorarrow.motionlines",
+                    isOn: $dockHoverInteractions
+                )
+
+                if dockHoverInteractions {
+                    HStack {
+                        Label(L("settings.mirroring.sensitivity"), systemImage: "dial.medium")
+                        Spacer()
+                        Picker("", selection: $dockSensitivity) {
+                            ForEach(MirrorDockController.Sensitivity.allCases, id: \.self) { option in
+                                Text(L("settings.mirroring.sensitivity.\(option.rawValue)")).tag(option)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                    }
+                }
             }
             .padding()
             .glassBoxIfAvailable(radius: 18)

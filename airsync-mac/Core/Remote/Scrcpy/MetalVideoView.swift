@@ -391,6 +391,10 @@ struct MetalVideoView: NSViewRepresentable {
         }
         
         override var acceptsFirstResponder: Bool { true }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            UserDefaults.standard.bool(forKey: MirrorDockController.hoverInteractionsKey)
+        }
     }
     
     func updateNSView(_ nsView: MTKView, context: Context) {}

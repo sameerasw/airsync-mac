@@ -13,11 +13,22 @@ final class MirrorDockController: ObservableObject {
     @Published private(set) var dockedEdge: Edge?
     private(set) var isDragging = false
 
-    private let sliverWidth: CGFloat = 28
+    static let hoverInteractionsKey = "mirrorDockHoverInteractions"
+    static let sensitivityKey = "mirrorDockSensitivity"
+
+    enum Sensitivity: String, CaseIterable { case nearby, edge, pressure }
+
+    private enum Peek { case hidden, near, hovered }
+
+    private let sliverWidth: CGFloat = 24
     private let peekWidth: CGFloat = 76
+    private let nearDistance: CGFloat = 110
+    private let leaveMargin: CGFloat = 90
+    private let leaveDelay: TimeInterval = 0.4
     private let restoreMargin: CGFloat = 16
     private let dockOvershootRatio: CGFloat = 0.25
-    private let throwSpeed: CGFloat = 900
+    private let throwSpeed: CGFloat = 2600
+    private let throwDistance: CGFloat = 120
     private let velocityWindow: TimeInterval = 0.1
 
     private weak var window: NSWindow?
@@ -27,11 +38,35 @@ final class MirrorDockController: ObservableObject {
     private var pendingRedock: DispatchWorkItem?
     private var screenObserver: NSObjectProtocol?
     private var levelBeforeDock: NSWindow.Level = .normal
-    private var isPeeking = false
+    private var peek = Peek.hidden
     private var animationCount = 0
+    private var dockScreen: NSScreen?
+    private var pointerTimer: Timer?
+    private var isArmed = false
+    private var isHoverRevealed = false
+    private var leftAreaAt: TimeInterval?
+    private var pushMonitors: [Any] = []
+    private var pressure: CGFloat = 0
+    private var lastPushTime: TimeInterval = 0
+    private var previousApp: NSRunningApplication?
+    private weak var previousKeyWindow: NSWindow?
+
+    private let edgeDistance: CGFloat = 2
+    private let edgeArmDistance: CGFloat = 40
+    private let requiredPressure: CGFloat = 240
+
+    private var hoverInteractions: Bool {
+        UserDefaults.standard.bool(forKey: Self.hoverInteractionsKey)
+    }
+
+    private var sensitivity: Sensitivity {
+        UserDefaults.standard.string(forKey: Self.sensitivityKey).flatMap(Sensitivity.init) ?? .nearby
+    }
 
     func attach(to window: NSWindow) {
         self.window = window
+        levelBeforeDock = window.level
+        if hoverInteractions { window.level = .floating }
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
         }
@@ -42,6 +77,10 @@ final class MirrorDockController: ObservableObject {
 
     func dragBegan(at location: NSPoint, time: TimeInterval) {
         guard let window, dockedEdge == nil else { return }
+        isHoverRevealed = false
+        previousApp = nil
+        previousKeyWindow = nil
+        stopTracking()
         isDragging = true
         dragStart = (location, window.frame.origin)
         samples = [(time, location)]
@@ -70,10 +109,13 @@ final class MirrorDockController: ObservableObject {
         let velocity = releaseVelocity(at: location, time: time)
         samples = []
 
-        guard abs(location.x - start.mouse.x) > 3, let visible = screen(for: window)?.visibleFrame else { return }
+        let travel = location.x - start.mouse.x
+        guard abs(travel) > 3, let visible = screen(for: window)?.visibleFrame else { return }
         let frame = window.frame
+        let isThrow = abs(velocity.dx) > throwSpeed && abs(velocity.dx) > abs(velocity.dy) * 1.5
+            && abs(travel) > throwDistance && (travel > 0) == (velocity.dx > 0)
 
-        if abs(velocity.dx) > throwSpeed && abs(velocity.dx) > abs(velocity.dy) {
+        if isThrow {
             dock(velocity.dx > 0 ? .right : .left)
         } else if frame.maxX - visible.maxX > frame.width * dockOvershootRatio {
             dock(.right)
@@ -84,24 +126,170 @@ final class MirrorDockController: ObservableObject {
 
     func reposition() {
         guard let dockedEdge, animationCount == 0 else { return }
+        if let dockScreen, !NSScreen.screens.contains(dockScreen) { self.dockScreen = NSScreen.screens.first }
         move(to: dockedFrame(for: dockedEdge), animated: false)
     }
 
-    func setPeeking(_ peeking: Bool) {
-        guard let dockedEdge else { return }
-        isPeeking = peeking
-        move(to: dockedFrame(for: dockedEdge), animated: true)
-    }
-
-    func reveal(animated: Bool = true) {
-        guard let window, let edge = dockedEdge, let visible = screen(for: window)?.visibleFrame else { return }
+    func reveal(animated: Bool = true, byHover: Bool = false) {
+        guard let window, let edge = dockedEdge, let visible = dockScreen?.visibleFrame else { return }
         dockedEdge = nil
-        isPeeking = false
-        window.level = levelBeforeDock
+        peek = .hidden
+        leftAreaAt = nil
+        isHoverRevealed = byHover
+        if !byHover { stopTracking() }
+        window.level = byHover || hoverInteractions ? .floating : levelBeforeDock
+        window.hasShadow = true
 
         var frame = window.frame
         frame.origin.x = edge == .left ? visible.minX + restoreMargin : visible.maxX - frame.width - restoreMargin
         move(to: frame, animated: animated)
+        if byHover { takeFocus() }
+    }
+
+    func pointerPushed(by deltaX: CGFloat, at mouse: NSPoint, time: TimeInterval) {
+        guard let edge = dockedEdge, hoverInteractions, sensitivity == .pressure, isArmed,
+              let window, let screen = dockScreen else { return }
+        let isLevel = mouse.y >= window.frame.minY - 40 && mouse.y <= window.frame.maxY + 40
+        guard isLevel, distance(from: mouse, to: edge, of: screen.frame) <= edgeDistance else {
+            pressure = 0
+            return
+        }
+        if time - lastPushTime > 0.25 { pressure = 0 }
+        lastPushTime = time
+        pressure += max(0, edge == .left ? -deltaX : deltaX)
+        if pressure >= requiredPressure {
+            reveal(byHover: true)
+        }
+    }
+
+    private func takeFocus() {
+        guard let window else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        previousApp = front == .current ? nil : front
+        previousKeyWindow = front == .current ? NSApp.keyWindow : nil
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func giveBackFocus() {
+        defer {
+            previousApp = nil
+            previousKeyWindow = nil
+        }
+        guard NSApp.isActive, window?.isKeyWindow == true else { return }
+        if let previousApp, !previousApp.isTerminated {
+            NSApp.yieldActivation(to: previousApp)
+            previousApp.activate()
+        } else if let previousKeyWindow, previousKeyWindow !== window, previousKeyWindow.isVisible {
+            previousKeyWindow.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private func distance(from mouse: NSPoint, to edge: Edge, of frame: NSRect) -> CGFloat {
+        max(0, edge == .left ? mouse.x - frame.minX : frame.maxX - mouse.x)
+    }
+
+    func pointerMoved(to mouse: NSPoint, time: TimeInterval, isPressed: Bool) {
+        if let edge = dockedEdge {
+            trackDocked(edge, mouse: mouse, isPressed: isPressed)
+        } else if isHoverRevealed {
+            trackRevealed(mouse: mouse, time: time, isPressed: isPressed)
+        }
+    }
+
+    private func trackDocked(_ edge: Edge, mouse: NSPoint, isPressed: Bool) {
+        guard let window, let screen = dockScreen else { return }
+        let isLevel = mouse.y >= window.frame.minY - 40 && mouse.y <= window.frame.maxY + 40
+
+        if hoverInteractions && sensitivity != .nearby {
+            let fromEdge = distance(from: mouse, to: edge, of: screen.frame)
+            if peek != .hidden {
+                peek = .hidden
+                move(to: dockedFrame(for: edge), animated: true)
+            }
+            if !isArmed {
+                if !(isLevel && fromEdge <= edgeArmDistance) { isArmed = true }
+            } else if sensitivity == .edge && !isPressed && isLevel && fromEdge <= edgeDistance {
+                reveal(byHover: true)
+            }
+            return
+        }
+
+        let distance = distance(from: mouse, to: edge, of: screen.visibleFrame)
+        let isNear = isLevel && distance <= nearDistance
+
+        if !isArmed {
+            if !isNear { isArmed = true }
+            return
+        }
+        guard !isPressed else { return }
+
+        let next: Peek
+        if !isNear {
+            next = .hidden
+        } else if (peek == .near && distance <= sliverWidth) || (peek == .hovered && distance <= peekWidth + 8) {
+            next = .hovered
+        } else {
+            next = .near
+        }
+
+        if next == .hovered && hoverInteractions {
+            reveal(byHover: true)
+            return
+        }
+        guard next != peek else { return }
+        peek = next
+        window.hasShadow = next != .hidden
+        move(to: dockedFrame(for: edge), animated: true)
+    }
+
+    private func trackRevealed(mouse: NSPoint, time: TimeInterval, isPressed: Bool) {
+        guard let window, let edge = homeEdge, let screen = dockScreen, !isDragging else { return }
+        var area = window.frame.insetBy(dx: -leaveMargin, dy: -leaveMargin)
+        let edgeX = edge == .left ? screen.frame.minX - 1 : screen.frame.maxX + 1
+        area = area.union(NSRect(x: edgeX, y: area.minY, width: 0.5, height: area.height))
+
+        guard !area.contains(mouse), !isPressed else {
+            leftAreaAt = nil
+            return
+        }
+        let since = leftAreaAt ?? time
+        leftAreaAt = since
+        if time - since >= leaveDelay {
+            dock(edge)
+            giveBackFocus()
+        }
+    }
+
+    private func startTracking() {
+        guard pointerTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.pointerMoved(to: NSEvent.mouseLocation, time: ProcessInfo.processInfo.systemUptime, isPressed: NSEvent.pressedMouseButtons != 0)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pointerTimer = timer
+
+        let push: (NSEvent) -> Void = { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.pointerPushed(by: event.deltaX, at: NSEvent.mouseLocation, time: event.timestamp)
+            }
+        }
+        pushMonitors = [
+            NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: push),
+            NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
+                push(event)
+                return event
+            }
+        ].compactMap { $0 }
+    }
+
+    private func stopTracking() {
+        pointerTimer?.invalidate()
+        pointerTimer = nil
+        pushMonitors.forEach { NSEvent.removeMonitor($0) }
+        pushMonitors = []
     }
 
     func windowResignedKey() {
@@ -110,7 +298,7 @@ final class MirrorDockController: ObservableObject {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, let window = self.window, let edge = self.homeEdge,
-                      self.dockedEdge == nil, !self.isDragging, !window.isKeyWindow, window.attachedSheet == nil else { return }
+                      self.dockedEdge == nil, !self.isDragging, !self.isHoverRevealed, !window.isKeyWindow, window.attachedSheet == nil else { return }
                 self.dock(edge)
             }
         }
@@ -121,7 +309,11 @@ final class MirrorDockController: ObservableObject {
     func reset() {
         pendingRedock?.cancel()
         reveal(animated: false)
+        stopTracking()
+        isHoverRevealed = false
         homeEdge = nil
+        previousApp = nil
+        previousKeyWindow = nil
         isDragging = false
         dragStart = nil
     }
@@ -134,19 +326,30 @@ final class MirrorDockController: ObservableObject {
     }
 
     private func dock(_ edge: Edge) {
-        guard let window, let screen = screen(for: window), !hasNeighbour(of: screen, on: edge) else { return }
-        levelBeforeDock = window.level
+        guard let window, let screen = isHoverRevealed ? dockScreen : screen(for: window), !hasNeighbour(of: screen, on: edge) else { return }
+        if !isHoverRevealed && !hoverInteractions { levelBeforeDock = window.level }
+        dockScreen = screen
         window.level = .floating
         window.makeFirstResponder(nil)
         homeEdge = edge
         dockedEdge = edge
-        isPeeking = false
+        peek = .hidden
+        pressure = 0
+        isArmed = false
+        isHoverRevealed = false
+        leftAreaAt = nil
+        window.hasShadow = false
         move(to: dockedFrame(for: edge), animated: true)
+        startTracking()
     }
 
     private func dockedFrame(for edge: Edge) -> NSRect {
-        guard let window, let visible = screen(for: window)?.visibleFrame else { return .zero }
-        let shown = isPeeking ? peekWidth : sliverWidth
+        guard let window, let visible = dockScreen?.visibleFrame else { return .zero }
+        let shown: CGFloat = switch peek {
+        case .hidden: 1
+        case .near: sliverWidth
+        case .hovered: peekWidth
+        }
         var frame = window.frame
         frame.origin.x = edge == .left ? visible.minX - frame.width + shown : visible.maxX - shown
         frame.origin.y = min(max(frame.origin.y, visible.minY), max(visible.minY, visible.maxY - frame.height))
@@ -155,8 +358,11 @@ final class MirrorDockController: ObservableObject {
 
     private func move(to frame: NSRect, animated: Bool) {
         guard let window, frame != .zero else { return }
+        let isHidden = dockedEdge != nil && peek == .hidden
+        window.ignoresMouseEvents = isHidden
         guard animated else {
             window.setFrame(frame, display: true)
+            window.alphaValue = isHidden ? 0 : 1
             return
         }
         animationCount += 1
@@ -164,6 +370,7 @@ final class MirrorDockController: ObservableObject {
             context.duration = 0.28
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1.05)
             window.animator().setFrame(frame, display: true)
+            window.animator().alphaValue = isHidden ? 0 : 1
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated { self?.animationCount -= 1 }
         })
@@ -199,7 +406,7 @@ struct MirrorDockHandle: View {
             Image(systemName: edge == .left ? "chevron.compact.right" : "chevron.compact.left")
                 .font(.system(size: 26, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(width: 28)
+                .frame(width: 24)
                 .frame(maxHeight: .infinity)
                 .background(.black.opacity(0.45))
                 .allowsHitTesting(false)
@@ -221,14 +428,6 @@ private struct DockHandleArea: NSViewRepresentable {
     final class DockHandleView: NSView {
         weak var dock: MirrorDockController?
 
-        override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            trackingAreas.forEach { removeTrackingArea($0) }
-            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
-        }
-
-        override func mouseEntered(with event: NSEvent) { dock?.setPeeking(true) }
-        override func mouseExited(with event: NSEvent) { dock?.setPeeking(false) }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override var mouseDownCanMoveWindow: Bool { false }
         override func mouseDown(with event: NSEvent) {}
