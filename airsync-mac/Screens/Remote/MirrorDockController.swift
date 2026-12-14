@@ -61,6 +61,8 @@ final class MirrorDockController: ObservableObject {
     private weak var previousKeyWindow: NSWindow?
 
     private let hint = MirrorDockHint()
+    private let burst = MirrorDockBurst()
+    private var pendingAppearance: DispatchWorkItem?
     private let edgeDistance: CGFloat = 2
     private let edgeArmDistance: CGFloat = 40
     private var requiredPressure: CGFloat {
@@ -112,6 +114,8 @@ final class MirrorDockController: ObservableObject {
         previousApp = nil
         previousKeyWindow = nil
         stopTracking()
+        cancelBurst()
+        window.alphaValue = 1
         isDragging = true
         dragStart = (location, window.frame.origin)
         samples = [(time, location)]
@@ -166,19 +170,62 @@ final class MirrorDockController: ObservableObject {
 
     func reveal(animated: Bool = true, byHover: Bool = false) {
         guard let window, let edge = dockedEdge, let visible = dockScreen?.visibleFrame else { return }
+        cancelBurst()
         dockedEdge = nil
         peek = .hidden
         leftAreaAt = nil
         isHoverRevealed = byHover
         if !byHover { stopTracking() }
-        hint.hide()
         updatePlacement()
         window.hasShadow = true
 
         var frame = window.frame
         frame.origin.x = edge == .left ? visible.minX + restoreMargin : visible.maxX - frame.width - restoreMargin
-        move(to: frame, animated: animated)
+        if byHover, animated, UserDefaults.standard.bool(forKey: Self.hoverHintKey), let screen = dockScreen {
+            hint.dismiss()
+            burstOpen(window, to: frame, from: edge, on: screen)
+        } else {
+            hint.hide()
+            move(to: frame, animated: animated)
+        }
         if byHover { takeFocus() }
+    }
+
+    private func burstOpen(_ window: NSWindow, to frame: NSRect, from edge: Edge, on screen: NSScreen) {
+        window.alphaValue = 0
+        window.ignoresMouseEvents = false
+        window.setFrame(frame, display: true)
+
+        let pointer = NSEvent.mouseLocation.y
+        burst.play(on: screen, edge: edge, at: min(max(pointer, frame.minY + 80), frame.maxY - 80), window: frame)
+
+        animationCount += 1
+        let work = DispatchWorkItem { [weak self, weak window] in
+            MainActor.assumeIsolated {
+                self?.pendingAppearance = nil
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = 0.22
+                    window?.animator().alphaValue = 1
+                }, completionHandler: {
+                    MainActor.assumeIsolated { self?.finishAnimation() }
+                })
+            }
+        }
+        pendingAppearance = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + MirrorDockBurst.windowAppearsAfter, execute: work)
+    }
+
+    private func cancelBurst() {
+        burst.cancel()
+        guard let pendingAppearance else { return }
+        pendingAppearance.cancel()
+        self.pendingAppearance = nil
+        finishAnimation()
+    }
+
+    private func finishAnimation() {
+        animationCount -= 1
+        if animationCount == 0 { onSettled?() }
     }
 
     func pointerPushed(by deltaX: CGFloat, at mouse: NSPoint, time: TimeInterval) {
@@ -391,6 +438,8 @@ final class MirrorDockController: ObservableObject {
 
     func reset() {
         pendingRedock?.cancel()
+        cancelBurst()
+        window?.alphaValue = 1
         reveal(animated: false)
         stopTracking()
         isHoverRevealed = false
@@ -411,6 +460,7 @@ final class MirrorDockController: ObservableObject {
 
     private func dock(_ edge: Edge) {
         guard let window, let screen = isHoverRevealed ? dockScreen : screen(for: window), !hasNeighbour(of: screen, on: edge) else { return }
+        cancelBurst()
         dockScreen = screen
         window.makeFirstResponder(nil)
         homeEdge = edge
@@ -456,11 +506,7 @@ final class MirrorDockController: ObservableObject {
             window.animator().setFrame(frame, display: true)
             window.animator().alphaValue = isHidden ? 0 : 1
         }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.animationCount -= 1
-                if self.animationCount == 0 { self.onSettled?() }
-            }
+            MainActor.assumeIsolated { self?.finishAnimation() }
         })
     }
 

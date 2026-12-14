@@ -7,8 +7,22 @@ import SwiftUI
 import AppKit
 import Combine
 
-private final class LiveGlassPanel: NSPanel {
+final class LiveGlassPanel: NSPanel {
     @objc(_hasActiveAppearance) func hasActiveAppearance() -> Bool { true }
+
+    static func overlay<Content: View>(_ content: Content) -> LiveGlassPanel {
+        let panel = LiveGlassPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.contentView = NSHostingView(rootView: content)
+        return panel
+    }
 }
 
 final class MirrorDockHint {
@@ -45,7 +59,7 @@ final class MirrorDockHint {
             width: Self.width,
             height: screen.frame.height
         )
-        let panel = panel ?? makePanel()
+        let panel = panel ?? LiveGlassPanel.overlay(HostedView(model: model))
         self.panel = panel
         if panel.frame != frame { panel.setFrame(frame, display: false) }
 
@@ -72,18 +86,11 @@ final class MirrorDockHint {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
-    private func makePanel() -> NSPanel {
-        let panel = LiveGlassPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.contentView = NSHostingView(rootView: HostedView(model: model))
-        return panel
+    func dismiss() {
+        pendingClose?.cancel()
+        isShowing = false
+        model.progress = 0
+        panel?.orderOut(nil)
     }
 }
 
