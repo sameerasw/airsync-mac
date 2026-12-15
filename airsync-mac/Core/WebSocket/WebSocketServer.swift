@@ -59,6 +59,13 @@ class WebSocketServer: ObservableObject {
 
     internal var lastKnownIP: String?
     internal var isRestarting: Bool = false
+    // Recovery state: start() retries on its own until a listener is up, and wake / network-return
+    // restart a server that no longer has a usable socket
+    internal var shouldRun = false
+    internal var startRetryCount = 0
+    internal var startRetryWorkItem: DispatchWorkItem?
+    internal var networkWasDown = false
+    internal var wakeObserver: NSObjectProtocol?
     internal var networkMonitorTimer: Timer?
     internal var networkPathMonitor: NWPathMonitor?
     internal let networkMonitorQueue = DispatchQueue(label: "com.airsync.networkmonitor", qos: .utility)
@@ -87,6 +94,11 @@ class WebSocketServer: ObservableObject {
     /// Starts the WebSocket server on the specified port.
     /// Handles binding to a specific network adapter or all available interfaces if "auto" is selected.
     func start(port: UInt16 = Defaults.serverPort) {
+        lock.lock()
+        shouldRun = true
+        lock.unlock()
+        observeWakeIfNeeded()
+
         DispatchQueue.main.async {
             AppState.shared.webSocketStatus = .starting
         }
@@ -113,6 +125,7 @@ class WebSocketServer: ObservableObject {
                     self.setupWebSocket(for: server)
                     try server.start(in_port_t(port))
                     self.servers[specificAdapter] = server
+                    self.noteStartSucceeded()
                     
                     let ip = self.getLocalIPAddress(adapterName: specificAdapter)
                     DispatchQueue.main.async {
@@ -139,7 +152,15 @@ class WebSocketServer: ObservableObject {
                         }
                     }
                     
+                    if !startedAny {
+                        // No adapter is up yet (boot, wake, Wi-Fi toggle): keep trying instead of
+                        // staying on "starting" forever
+                        print("[websocket] No listener could be started, will retry")
+                        self.scheduleStartRetry(port: port)
+                    }
+
                     if startedAny {
+                        self.noteStartSucceeded()
                         let ipList = self.getLocalIPAddress(adapterName: nil)
                         DispatchQueue.main.async {
                             self.localPort = port
@@ -156,6 +177,9 @@ class WebSocketServer: ObservableObject {
             } catch {
                 self.lock.unlock()
                 DispatchQueue.main.async { AppState.shared.webSocketStatus = .failed(error: "\(error)") }
+                print("[websocket] Failed to start: \(error), will retry")
+                self.scheduleStartRetry(port: port)
+                self.startNetworkMonitoring()
             }
         }
     }
@@ -169,6 +193,10 @@ class WebSocketServer: ObservableObject {
 
     func stop() {
         lock.lock()
+        shouldRun = false
+        startRetryWorkItem?.cancel()
+        startRetryWorkItem = nil
+        startRetryCount = 0
         stopAllServers()
         activeSessions.removeAll()
         primarySessionID = nil
