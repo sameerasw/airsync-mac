@@ -43,6 +43,8 @@ extension WebSocketServer {
             handleLockStatus(message)
         case .mediaDragStart:
             handleMediaDragStart(message)
+        case .mediaGridState:
+            handleMediaGridState(message)
         case .dismissalResponse:
             handleDismissalResponse(message)
         case .mediaControlResponse:
@@ -80,6 +82,14 @@ extension WebSocketServer {
     }
 
     // MARK: - Private Handlers
+
+    private func handleMediaGridState(_ message: Message) {
+        guard let dict = message.data.value as? [String: Any],
+              let isOpen = dict["isOpen"] as? Bool else { return }
+        DispatchQueue.main.async {
+            AppState.shared.isMediaGridOpen = isOpen
+        }
+    }
 
     private func handleMediaDragStart(_ message: Message) {
         guard let dict = message.data.value as? [String: Any],

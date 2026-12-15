@@ -228,6 +228,8 @@ class AppState: ObservableObject {
         ScreenLockMonitor.shared.start()
     }
 
+    @Published var isMediaGridOpen = false
+
     @Published var isAndroidLocked: Bool = false {
         didSet { ScrcpyServerManager.shared.phoneLockChanged() }
     }
@@ -250,6 +252,7 @@ class AppState: ObservableObject {
                 }
             } else {
                 isAndroidLocked = false
+                isMediaGridOpen = false
                 recentApps = []
                 WebDAVManager.shared.unmount()
             }

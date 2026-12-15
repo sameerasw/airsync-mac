@@ -71,6 +71,7 @@ final class ScrcpyServerManager {
     }
 
     private func teardown(streamClient: ScrcpyStreamClient) {
+        if AppState.shared.isMediaGridOpen { closeMediaGrid() }
         currentSession = nil
         sessionTask?.cancel()
         sessionTask = nil
@@ -125,10 +126,20 @@ final class ScrcpyServerManager {
         }
     }
 
-    func launchMediaGrid() {
+    private func closeMediaGrid() {
         guard let device = activeDevice else { return }
         Task {
-            _ = try? await runADB(device.adbPath, ["-s", device.serial, "shell", "am start -n com.sameerasw.airsync/.presentation.ui.activities.MirrorMediaGridActivity"])
+            _ = try? await runADB(device.adbPath, ["-s", device.serial, "shell", "am broadcast -a com.sameerasw.airsync.action.CLOSE_MEDIA_GRID -p com.sameerasw.airsync"])
+        }
+    }
+
+    func toggleMediaGrid() {
+        guard let device = activeDevice else { return }
+        let command = AppState.shared.isMediaGridOpen
+            ? "am broadcast -a com.sameerasw.airsync.action.CLOSE_MEDIA_GRID -p com.sameerasw.airsync"
+            : "am start -n com.sameerasw.airsync/.presentation.ui.activities.MirrorMediaGridActivity"
+        Task {
+            _ = try? await runADB(device.adbPath, ["-s", device.serial, "shell", command])
         }
     }
 

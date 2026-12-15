@@ -323,11 +323,11 @@ struct ScrcpyBaseMirrorView: View {
             HStack {
                 Spacer()
                 Button {
-                    ScrcpyServerManager.shared.launchMediaGrid()
+                    ScrcpyServerManager.shared.toggleMediaGrid()
                 } label: {
                     Image(systemName: "photo.on.rectangle.angled")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.primary.opacity(0.7))
+                        .foregroundColor(appState.isMediaGridOpen ? .accentColor : .primary.opacity(0.7))
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())
                 }

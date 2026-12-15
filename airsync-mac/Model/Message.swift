@@ -16,6 +16,7 @@ enum MessageType: String, Codable {
     case status
     case lockStatus
     case mediaDragStart
+    case mediaGridState
     case dismissalResponse
     case mediaControlResponse
     case macMediaControl
