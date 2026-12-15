@@ -95,7 +95,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func configureMainWindowIfNeeded(_ window: NSWindow) {
         if mainWindow == nil || mainWindow !== window {
             mainWindow = window
-            window.delegate = self
         }
         window.isReleasedWhenClosed = false
         window.isReleasedWhenClosed = false
@@ -129,14 +128,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-extension AppDelegate: NSWindowDelegate {
+extension AppDelegate {
+    // Minimized windows count: their Dock tile disappears if the app goes accessory
+    static func hasOpenAppWindow(excluding window: NSWindow? = nil) -> Bool {
+        NSApp.windows.contains {
+            $0 !== window && $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized)
+        }
+    }
+
     // Any window, not just mainWindow: Mirror, Quick Share and Call windows can be the last one too.
     @objc private func anyWindowWillClose(_ notification: Foundation.Notification) {
         guard let closingWindow = notification.object as? NSWindow, closingWindow.canBecomeMain else { return }
         DispatchQueue.main.async {
             guard AppState.shared.hideDockIcon else { return }
-            let hasOtherAppWindow = NSApp.windows.contains { $0 !== closingWindow && $0.isVisible && $0.canBecomeMain }
-            guard !hasOtherAppWindow else { return }
+            guard !Self.hasOpenAppWindow(excluding: closingWindow) else { return }
             NSApp.setActivationPolicy(.accessory)
             // A Dock-less app stays the active app after its last window closes, with nothing
             // to show, which is what Cmd-Tab keeps offering. Hiding hands focus to the next app
@@ -151,7 +156,9 @@ extension AppDelegate: NSWindowDelegate {
     @objc private func anyWindowDidBecomeMain(_ notification: Foundation.Notification) {
         guard NSApp.activationPolicy() != .regular else { return }
         NSApp.setActivationPolicy(.regular)
-        // The menu bar only switches to the app's menus on the next activation.
+        // The menu bar only switches to the app's menus on the next activation. Skip it when
+        // another app is in front so a window opening in the background doesn't steal focus.
+        guard NSApp.isActive else { return }
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
         }
