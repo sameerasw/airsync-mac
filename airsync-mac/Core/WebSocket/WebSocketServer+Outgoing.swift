@@ -100,6 +100,9 @@ extension WebSocketServer {
             if let id = data["id"] as? String {
                 BLECentralManager.shared.writeChunked(characteristicUUID: BLEConstants.charNotificationDismiss, payload: id)
             }
+        case "lockStatus":
+            let isLocked = data["isLocked"] as? Bool ?? false
+            BLECentralManager.shared.writeChunked(characteristicUUID: BLEConstants.charMediaControl, payload: "lockStatus|\(isLocked ? "1" : "0")")
         case "status":
             // Handle status over BLE
             if let battery = data["battery"] as? [String: Any],
@@ -323,7 +326,12 @@ extension WebSocketServer {
 
     /// Executes a call control action on the Android device via ADB.
     /// Maps generic actions (accept, end) to specific ADB key events.
+    func sendLockStatus() {
+        sendMessage(type: "lockStatus", data: ["isLocked": ScreenLockMonitor.shared.isLocked])
+    }
+
     func sendMacStatusOverBLE() {
+        sendLockStatus()
         let batteryLevel: Int
         let isCharging: Bool
         

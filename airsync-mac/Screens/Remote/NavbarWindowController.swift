@@ -22,8 +22,8 @@ class NavbarWindowController {
             let parentFrame = parent.frame
             let x = parentFrame.origin.x + (parentFrame.size.width - width) / 2
             // Start slightly higher (tucked right below parent frame)
-            let startY = parentFrame.origin.y - height / 2
-            let endY = parentFrame.origin.y - height - 12
+            let endY = restingY(for: parent, height: height)
+            let startY = endY > parentFrame.origin.y ? parentFrame.maxY - height / 2 : parentFrame.origin.y - height / 2
             
             let panel = NonFocusableWindow(
                 contentRect: NSRect(x: x, y: startY, width: width, height: height),
@@ -34,7 +34,7 @@ class NavbarWindowController {
             panel.isOpaque = false
             panel.backgroundColor = .clear
             panel.hasShadow = true
-            panel.level = .floating
+            panel.level = parent.level
             panel.alphaValue = 0.0
             
             let hostingView = NSHostingView(rootView: FloatingNavbar())
@@ -42,6 +42,7 @@ class NavbarWindowController {
             panel.contentView = hostingView
             
             self.window = panel
+            panel.collectionBehavior = parent.collectionBehavior
             parent.addChildWindow(panel, ordered: .above)
             
             // Slide down animation
@@ -52,17 +53,25 @@ class NavbarWindowController {
                 panel.animator().alphaValue = 1.0
             })
         } else {
+            window?.level = parent.level
             updatePosition(parent: parent)
         }
     }
     
+    private func restingY(for parent: NSWindow, height: CGFloat) -> CGFloat {
+        let below = parent.frame.minY - height - 12
+        let above = parent.frame.maxY + 12
+        guard let visible = parent.screen?.visibleFrame, below < visible.minY, above + height <= visible.maxY else { return below }
+        return above
+    }
+
     func updatePosition(parent: NSWindow) {
         guard let window = window, !isDismissing else { return }
         let parentFrame = parent.frame
         let width = window.frame.size.width
         let height = window.frame.size.height
         let x = parentFrame.origin.x + (parentFrame.size.width - width) / 2
-        let y = parentFrame.origin.y - height - 12
+        let y = restingY(for: parent, height: height)
         window.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
     }
     
@@ -74,7 +83,8 @@ class NavbarWindowController {
         let width = panel.frame.size.width
         let height = panel.frame.size.height
         let x = parentFrame.origin.x + (parentFrame.size.width - width) / 2
-        let targetY = parentFrame.origin.y - height / 2
+        let isAbove = panel.frame.minY > parentFrame.minY
+        let targetY = isAbove ? parentFrame.maxY - height / 2 : parentFrame.origin.y - height / 2
         
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.2

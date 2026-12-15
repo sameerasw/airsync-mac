@@ -20,10 +20,9 @@ class SideControlWindowController {
             let height: CGFloat = 140
             
             let parentFrame = parent.frame
-            let x = parentFrame.origin.x + parentFrame.size.width + 12
-            // Start slightly to the left (tucked behind parent frame)
-            let startX = parentFrame.origin.x + parentFrame.size.width - width / 2
-            let targetX = parentFrame.origin.x + parentFrame.size.width + 12
+            let targetX = restingX(for: parent, width: width)
+            // Start tucked behind the parent frame
+            let startX = tuckedX(for: parent, width: width, restingAt: targetX)
             let y = parentFrame.origin.y + parentFrame.size.height - height - 60
             
             let panel = NonFocusableWindow(
@@ -35,7 +34,7 @@ class SideControlWindowController {
             panel.isOpaque = false
             panel.backgroundColor = .clear
             panel.hasShadow = true
-            panel.level = .floating
+            panel.level = parent.level
             panel.alphaValue = 0.0
             
             let hostingView = NSHostingView(rootView: SideControlBar())
@@ -43,6 +42,7 @@ class SideControlWindowController {
             panel.contentView = hostingView
             
             self.window = panel
+            panel.collectionBehavior = parent.collectionBehavior
             parent.addChildWindow(panel, ordered: .above)
             
             // Slide right and fade in animation
@@ -53,16 +53,27 @@ class SideControlWindowController {
                 panel.animator().alphaValue = 1.0
             })
         } else {
+            window?.level = parent.level
             updatePosition(parent: parent)
         }
     }
     
+    private func restingX(for parent: NSWindow, width: CGFloat) -> CGFloat {
+        let right = parent.frame.maxX + 12
+        guard let visible = parent.screen?.visibleFrame, right + width > visible.maxX else { return right }
+        return parent.frame.minX - width - 12
+    }
+
+    private func tuckedX(for parent: NSWindow, width: CGFloat, restingAt x: CGFloat) -> CGFloat {
+        (x < parent.frame.minX ? parent.frame.minX : parent.frame.maxX) - width / 2
+    }
+
     func updatePosition(parent: NSWindow) {
         guard let window = window, !isDismissing else { return }
         let parentFrame = parent.frame
         let width = window.frame.size.width
         let height = window.frame.size.height
-        let x = parentFrame.origin.x + parentFrame.size.width + 12
+        let x = restingX(for: parent, width: width)
         let y = parentFrame.origin.y + parentFrame.size.height - height - 60
         window.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
     }
@@ -74,7 +85,7 @@ class SideControlWindowController {
         let parentFrame = parent.frame
         let width = panel.frame.size.width
         let height = panel.frame.size.height
-        let targetX = parentFrame.origin.x + parentFrame.size.width - width / 2
+        let targetX = tuckedX(for: parent, width: width, restingAt: panel.frame.minX)
         let y = parentFrame.origin.y + parentFrame.size.height - height - 60
         
         NSAnimationContext.runAnimationGroup({ context in
