@@ -17,18 +17,27 @@ extension WebSocketServer {
             let interval = self.pingInterval
             self.lock.unlock()
             
-            self.pingTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
                 self?.performPing()
             }
-            self.pingTimer?.tolerance = 0.5
+            timer.tolerance = 0.5
+            self.lock.lock()
+            self.pingTimer = timer
+            self.lock.unlock()
         }
     }
     
     func stopPing() {
         self.lock.lock()
-        pingTimer?.invalidate()
+        let timer = pingTimer
         pingTimer = nil
         self.lock.unlock()
+        // A timer has to be invalidated on the thread it was scheduled on
+        if Thread.isMainThread {
+            timer?.invalidate()
+        } else {
+            DispatchQueue.main.async { timer?.invalidate() }
+        }
     }
     
     /// Performs a session health check.
@@ -134,6 +143,8 @@ extension WebSocketServer {
                 guard let self = self else { return }
                 self.lock.lock()
                 defer { self.lock.unlock() }
+                // The session may have been closed (restartServer, eviction) after the ping was queued.
+                guard self.activeSessions.contains(where: { $0 === session }) else { return }
                 if let key = key, let encrypted = encryptMessage(pingJson, using: key) {
                     session.writeText(encrypted)
                 } else {
