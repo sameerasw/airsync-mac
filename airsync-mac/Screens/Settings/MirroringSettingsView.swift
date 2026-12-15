@@ -29,6 +29,15 @@ struct MirroringSettingsView: View {
 
     @AppStorage("swapCmdAndCtrl") private var swapCmdAndCtrl = true
     @AppStorage("showMirrorControls") private var showMirrorControls = true
+    @AppStorage("showMirrorLockedState") private var showMirrorLockedState = false
+    @AppStorage(MirrorDockController.hoverInteractionsKey) private var dockHoverInteractions = false
+    @AppStorage(MirrorDockController.sensitivityKey) private var dockSensitivity = MirrorDockController.Sensitivity.edge
+    @AppStorage(MirrorDockController.hoverHintKey) private var dockHoverHint = false
+    @AppStorage(MirrorDockController.alwaysOnTopKey) private var mirrorAlwaysOnTop = false
+    @AppStorage(MirrorDockController.allSpacesKey) private var mirrorOnAllSpaces = false
+    @AppStorage(MirrorDockController.startDockedKey) private var startDocked = false
+    @AppStorage(LockedMirrorOverlay.disconnectAfterKey) private var disconnectAfterLocked = LockedMirrorOverlay.defaultDisconnectMinutes
+    @AppStorage(MirrorDockController.pressureKey) private var dockPressure = MirrorDockController.defaultPressure
 
     var body: some View {
         ScrollView {
@@ -67,6 +76,87 @@ struct MirroringSettingsView: View {
                     icon: "sidebar.left",
                     isOn: $showMirrorControls
                 )
+
+                SettingsToggleView(
+                    name: L("settings.mirroring.lockedState"),
+                    icon: "lock.iphone",
+                    isOn: $showMirrorLockedState
+                )
+
+                HStack {
+                    Label(L("settings.mirroring.disconnectAfterLocked"), systemImage: "lock.rotation")
+                    Spacer()
+                    Picker("", selection: $disconnectAfterLocked) {
+                        ForEach(LockedMirrorOverlay.disconnectOptions, id: \.self) { minutes in
+                            Text(minutes == 0
+                                 ? L("settings.mirroring.disconnectAfterLocked.never")
+                                 : String(format: L("settings.mirroring.disconnectAfterLocked.minutes"), minutes))
+                                .tag(minutes)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+
+                SettingsToggleView(
+                    name: L("settings.mirroring.alwaysOnTop"),
+                    icon: "pin",
+                    isOn: $mirrorAlwaysOnTop
+                )
+
+                SettingsToggleView(
+                    name: L("settings.mirroring.showOnAllSpaces"),
+                    icon: "square.on.square",
+                    isOn: $mirrorOnAllSpaces
+                )
+            }
+            .padding()
+            .glassBoxIfAvailable(radius: 18)
+
+            VStack(spacing: 12) {
+                SettingsToggleView(
+                    name: L("settings.mirroring.startDocked"),
+                    icon: "dock.rectangle",
+                    isOn: $startDocked
+                )
+
+                SettingsToggleView(
+                    name: L("settings.mirroring.hoverInteractions"),
+                    icon: "cursorarrow.motionlines",
+                    isOn: $dockHoverInteractions
+                )
+
+                if dockHoverInteractions {
+                    HStack {
+                        Label(L("settings.mirroring.sensitivity"), systemImage: "dial.medium")
+                        Spacer()
+                        Picker("", selection: $dockSensitivity) {
+                            ForEach(MirrorDockController.Sensitivity.allCases, id: \.self) { option in
+                                Text(L("settings.mirroring.sensitivity.\(option.rawValue)")).tag(option)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .controlSize(.large)
+                        .fixedSize()
+                    }
+
+                    if dockSensitivity == .pressure {
+                        HStack {
+                            Label(L("settings.mirroring.sensitivity.pressure"), systemImage: "hand.point.up.left")
+                            Spacer()
+                            Slider(value: $dockPressure, in: MirrorDockController.pressureRange)
+                                .focusable(false)
+                                .frame(maxWidth: 150)
+                        }
+                    }
+
+                    SettingsToggleView(
+                        name: L("settings.mirroring.hoverHint"),
+                        icon: "drop",
+                        isOn: $dockHoverHint
+                    )
+                }
             }
             .padding()
             .glassBoxIfAvailable(radius: 18)

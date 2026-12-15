@@ -17,7 +17,6 @@ class MacRemoteManager: ObservableObject {
     
     @Published var lastVolumeLevel: Int = 0
     private var volumeCheckTimer: Timer?
-    private var cachedScreenHeight: CGFloat = 1080
     private var isMonitoring = false
     
     // Key codes
@@ -48,11 +47,10 @@ class MacRemoteManager: ObservableObject {
     private init() {
         // Initialize last known volume
         self.lastVolumeLevel = getVolume()
-        self.cachedScreenHeight = NSScreen.main?.frame.height ?? 1080
     }
     
     deinit {
-        stopVolumeMonitoring()
+        volumeCheckTimer?.invalidate()
     }
     
     // MARK: - Permissions
@@ -89,11 +87,9 @@ class MacRemoteManager: ObservableObject {
     // MARK: - Input Simulation
     
     func simulateMouseRelativeMove(dx: CGFloat, dy: CGFloat) {
-        let mouseLoc = NSEvent.mouseLocation
-        
-        // Convert Cocoa coordinates (bottom-left) to CoreGraphics (top-left)
-        // Use cached screen height to avoid querying screen frame 100 times/sec
-        let currentPos = CGPoint(x: mouseLoc.x, y: cachedScreenHeight - mouseLoc.y)
+        // CGEvent's location is already in global CoreGraphics coordinates (top-left of the primary display),
+        // so it stays correct with multiple displays, unlike flipping NSEvent.mouseLocation with one screen's height.
+        guard let currentPos = CGEvent(source: nil)?.location else { return }
         let newPos = CGPoint(x: currentPos.x + dx, y: currentPos.y + dy)
         
         if let event = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: newPos, mouseButton: .left) {
@@ -102,10 +98,8 @@ class MacRemoteManager: ObservableObject {
     }
     
     func simulateMouseClick(button: CGMouseButton, isDown: Bool) {
-        let mouseLoc = NSEvent.mouseLocation
-        let screenFrame = NSScreen.main?.frame ?? .zero
-        let currentPos = CGPoint(x: mouseLoc.x, y: screenFrame.height - mouseLoc.y)
-        
+        guard let currentPos = CGEvent(source: nil)?.location else { return }
+
         let mouseType: CGEventType
         switch button {
         case .left: mouseType = isDown ? .leftMouseDown : .leftMouseUp
@@ -378,7 +372,12 @@ class MacRemoteManager: ObservableObject {
     
     // MARK: - Monitoring & Sync
     
+    // Callers are often socket threads with no running run loop, so the timer is managed on main
     func startVolumeMonitoring() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.startVolumeMonitoring() }
+            return
+        }
         guard !isMonitoring else { return }
         isMonitoring = true
         print("[MacRemoteManager] Starting volume monitoring")
@@ -392,6 +391,10 @@ class MacRemoteManager: ObservableObject {
     }
     
     func stopVolumeMonitoring() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.stopVolumeMonitoring() }
+            return
+        }
         guard isMonitoring else { return }
         isMonitoring = false
         print("[MacRemoteManager] Stopping volume monitoring")

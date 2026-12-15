@@ -145,9 +145,7 @@ struct ScreenView: View {
         let pasteboard = NSPasteboard.general
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL], let firstUrl = urls.first {
             if appState.device?.ipAddress != "BLE" {
-                DispatchQueue.global(qos: .userInitiated).async {
-                    WebSocketServer.shared.sendFile(url: firstUrl, isClipboard: true)
-                }
+                appState.quickShareToPhone([firstUrl])
             } else {
                 print("[ScreenView] Cannot send files over BLE")
             }
@@ -160,9 +158,7 @@ struct ScreenView: View {
                    let pngData = bitmap.representation(using: .png, properties: [:]) {
                     do {
                         try pngData.write(to: tempUrl)
-                        DispatchQueue.global(qos: .userInitiated).async {
-                            WebSocketServer.shared.sendFile(url: tempUrl, isClipboard: true)
-                        }
+                        appState.quickShareToPhone([tempUrl])
                     } catch {
                         print("[ScreenView] Failed to save clipboard image: \(error)")
                     }
