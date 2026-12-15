@@ -263,11 +263,6 @@ class AppState: ObservableObject {
                 self.isConnectionWeak = false
             } else if oldValue == nil {
                 self.selectedTab = .notifications
-                if device?.isRegularConnection == true,
-                   UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey),
-                   !isNativeMirroring {
-                    isNativeMirroring = true
-                }
             }
 
             if let d = device, !d.isBLE, !d.name.isEmpty {
@@ -413,6 +408,10 @@ class AppState: ObservableObject {
         didSet {
             if !adbConnected {
                 adbConnectionMode = nil
+            } else if !oldValue,
+                      UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey),
+                      !isNativeMirroring {
+                isNativeMirroring = true
             }
         }
     }
