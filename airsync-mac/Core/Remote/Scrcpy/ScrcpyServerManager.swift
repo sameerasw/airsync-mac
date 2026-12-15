@@ -126,6 +126,7 @@ final class ScrcpyServerManager {
                 do {
                     try await runADB(device.adbPath, ["-s", device.serial] + arguments, timeout: 600)
                     streamClient.notice = isPackage ? "Installed \(name)" : "Copied \(name) to Download"
+                    if !isPackage { await copyToPhoneClipboard(name, device: device) }
                 } catch {
                     streamClient.notice = isPackage ? "Couldn’t install \(name)" : "Couldn’t copy \(name)"
                 }
@@ -133,6 +134,12 @@ final class ScrcpyServerManager {
             }
             streamClient.notice = nil
         }
+    }
+
+    private func copyToPhoneClipboard(_ name: String, device: (adbPath: String, serial: String)) async {
+        let path = "/sdcard/Download/\(name)".replacingOccurrences(of: "'", with: "'\\''")
+        let command = "am broadcast -a com.sameerasw.airsync.action.SET_CLIPBOARD_FILE -p com.sameerasw.airsync --es path '\(path)'"
+        _ = try? await runADB(device.adbPath, ["-s", device.serial, "shell", command])
     }
 
     private func run(session: UUID, appState: AppState, streamClient: ScrcpyStreamClient, desktopMode: Bool, onState: @escaping (ScrcpySessionState) -> Void) async {
