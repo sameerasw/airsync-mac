@@ -196,9 +196,11 @@ struct ScrcpyBaseMirrorView: View {
 
                 controlsHintView
             }
-            .background(WindowAccessor(callback: { window in
-                self.setupWindow(window)
-            }))
+            .background(MirrorWindowAccessor(
+                hideOnAttach: !desktopMode && UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey),
+                isDocked: { dock.dockedEdge != nil },
+                callback: { window in self.setupWindow(window) }
+            ))
             .ignoresSafeArea()
             .onAppear {
                 let isActive = desktopMode ? AppState.shared.isNativeDesktopMirroring : AppState.shared.isNativeMirroring
@@ -208,6 +210,13 @@ struct ScrcpyBaseMirrorView: View {
                 }
                 if !desktopMode && UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey) {
                     isAwaitingStart = true
+                    if let window = currentWindow {
+                        window.alphaValue = 0
+                        DispatchQueue.main.async { dockAtStartIfNeeded(window) }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            if window.alphaValue == 0, dock.dockedEdge == nil { window.alphaValue = 1 }
+                        }
+                    }
                 } else {
                     startMirroring()
                 }
@@ -374,6 +383,9 @@ struct ScrcpyBaseMirrorView: View {
 
     private func setupWindow(_ window: NSWindow) {
         self.currentWindow = window
+        if !desktopMode, !hasDockedAtStart, UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey) {
+            window.alphaValue = 0
+        }
         window.backgroundColor = NSColor.clear
         window.isOpaque = false
         window.titlebarAppearsTransparent = true
@@ -402,13 +414,18 @@ struct ScrcpyBaseMirrorView: View {
             dock.attach(to: window)
             dock.onSettled = { updateNavbarVisibility() }
             dock.onHandleClick = { beginFromDock() }
-            if UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey), !hasDockedAtStart {
-                dock.dockInitially()
-                hasDockedAtStart = dock.dockedEdge != nil
-            }
+            dockAtStartIfNeeded(window)
         }
         observeWindow(window)
         self.isWindowActive = window.isKeyWindow
+    }
+
+    private func dockAtStartIfNeeded(_ window: NSWindow) {
+        guard !desktopMode, !hasDockedAtStart, UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey) else { return }
+        dock.attach(to: window)
+        dock.dockInitially()
+        hasDockedAtStart = dock.dockedEdge != nil
+        print("[mirror-dock] dockAtStart docked=\(hasDockedAtStart) frame=\(window.frame)")
     }
 
     private func applyManualPosition(to window: NSWindow) {
@@ -429,15 +446,21 @@ struct ScrcpyBaseMirrorView: View {
         }
 
         windowObservers = [
-            observe(NSWindow.willCloseNotification) { _ in
+            observe(NSWindow.willCloseNotification) { window in
                 dock.reset()
                 hasDockedAtStart = false
+                if !desktopMode, UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey) {
+                    window.alphaValue = 0
+                }
                 if desktopMode {
                     AppState.shared.isNativeDesktopMirroring = false
                 } else {
                     AppState.shared.isNativeMirroring = false
                 }
                 stopMirroring()
+            },
+            observe(NSWindow.didChangeOcclusionStateNotification) { window in
+                if window.occlusionState.contains(.visible) { dockAtStartIfNeeded(window) }
             },
             observe(NSWindow.didMoveNotification) { window in
                 navbarController.updatePosition(parent: window)

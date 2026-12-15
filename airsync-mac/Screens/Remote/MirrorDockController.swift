@@ -131,8 +131,28 @@ final class MirrorDockController: ObservableObject {
             }
             window.setFrameOrigin(origin)
         }
-        dock(saved)
-        if dockedEdge == nil { dock(saved == .left ? .right : .left) }
+        window.alphaValue = 0
+        dock(saved, animated: false)
+        if dockedEdge == nil { dock(saved == .left ? .right : .left, animated: false) }
+        if dockedEdge == nil {
+            window.alphaValue = 1
+        } else {
+            holdInitialDock()
+        }
+    }
+
+    private func holdInitialDock() {
+        for delay in [0.05, 0.15, 0.3, 0.6, 1.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.window, let edge = self.dockedEdge,
+                          self.animationCount == 0, !self.isDragging, !self.isHoverRevealed else { return }
+                    let target = self.dockedFrame(for: edge)
+                    guard target != .zero, window.frame != target else { return }
+                    self.move(to: target, animated: false)
+                }
+            }
+        }
     }
 
     func dragBegan(at location: NSPoint, time: TimeInterval) {
@@ -508,7 +528,7 @@ final class MirrorDockController: ObservableObject {
         return CGVector(dx: (location.x - first.location.x) / elapsed, dy: (location.y - first.location.y) / elapsed)
     }
 
-    private func dock(_ edge: Edge) {
+    private func dock(_ edge: Edge, animated: Bool = true) {
         guard let window, let screen = isHoverRevealed ? dockScreen : screen(for: window), !hasNeighbour(of: screen, on: edge) else { return }
         cancelBurst()
         dockScreen = screen
@@ -525,7 +545,7 @@ final class MirrorDockController: ObservableObject {
         updatePlacement()
         leftAreaAt = nil
         window.hasShadow = false
-        move(to: dockedFrame(for: edge), animated: true)
+        move(to: dockedFrame(for: edge), animated: animated)
         startTracking()
     }
 
