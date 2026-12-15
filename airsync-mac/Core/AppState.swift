@@ -1859,11 +1859,8 @@ class AppState: ObservableObject {
 
     func updateDockIconVisibility() {
         DispatchQueue.main.async {
-            if self.hideDockIcon {
-                NSApp.setActivationPolicy(.accessory)
-            } else {
-                NSApp.setActivationPolicy(.regular)
-            }
+            let keepRegular = !self.hideDockIcon || AppDelegate.hasOpenAppWindow()
+            NSApp.setActivationPolicy(keepRegular ? .regular : .accessory)
         }
     }
 

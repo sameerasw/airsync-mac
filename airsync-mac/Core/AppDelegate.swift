@@ -25,6 +25,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebSocketServer.shared.stop()
     }
 
+    func applicationWillFinishLaunching(_ notification: Foundation.Notification) {
+        // Info.plist launches the app as .regular and updateDockIconVisibility() switches to
+        // .accessory only asynchronously after launch. Set it before launch completes so a
+        // Dock-less app never starts out as a regular (Dock + Cmd-Tab) app.
+        if AppState.shared.hideDockIcon {
+            NSApp.setActivationPolicy(.accessory)
+        }
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(anyWindowWillClose(_:)),
+            name: NSWindow.willCloseNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(anyWindowDidBecomeMain(_:)),
+            name: NSWindow.didBecomeMainNotification,
+            object: nil
+        )
+    }
+
     func applicationDidFinishLaunching(_ notification: Foundation.Notification) {
         CrashManager.shared.install()
         // KSCrash monitors SIGPIPE as a fatal signal and replaces the SIG_IGN set in App.init().
@@ -73,7 +95,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func configureMainWindowIfNeeded(_ window: NSWindow) {
         if mainWindow == nil || mainWindow !== window {
             mainWindow = window
-            window.delegate = self
         }
         window.isReleasedWhenClosed = false
         window.isReleasedWhenClosed = false
@@ -86,9 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showAndActivateMainWindow() {
         guard let window = mainWindow else { return }
 
-        if !AppState.shared.hideDockIcon {
-            NSApp.setActivationPolicy(.regular)
-        }
+        // An accessory app gets no menu bar and no Cmd-Tab entry, so while a window is open
+        // the app runs as a regular one even with "Hide Dock Icon" on; closing the last
+        // window turns it back into a menu bar app.
+        NSApp.setActivationPolicy(.regular)
 
         window.collectionBehavior.insert(.moveToActiveSpace)
         if window.isMiniaturized { window.deminiaturize(nil) }
@@ -106,24 +128,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-extension AppDelegate: NSWindowDelegate {
-    func windowWillClose(_ notification: Foundation.Notification) {
-        if let window = (notification as NSNotification).object as? NSWindow,
-           window === mainWindow {
-            DispatchQueue.main.async {
-                if AppState.shared.hideDockIcon {
-                    NSApp.setActivationPolicy(.accessory)
-                }
+extension AppDelegate {
+    // Minimized windows count: their Dock tile disappears if the app goes accessory
+    static func hasOpenAppWindow(excluding window: NSWindow? = nil) -> Bool {
+        NSApp.windows.contains {
+            $0 !== window && $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized)
+        }
+    }
+
+    // Any window, not just mainWindow: Mirror, Quick Share and Call windows can be the last one too.
+    @objc private func anyWindowWillClose(_ notification: Foundation.Notification) {
+        guard let closingWindow = notification.object as? NSWindow, closingWindow.canBecomeMain else { return }
+        DispatchQueue.main.async {
+            guard AppState.shared.hideDockIcon else { return }
+            guard !Self.hasOpenAppWindow(excluding: closingWindow) else { return }
+            NSApp.setActivationPolicy(.accessory)
+            // A Dock-less app stays the active app after its last window closes, with nothing
+            // to show, which is what Cmd-Tab keeps offering. Hiding hands focus to the next app
+            // (NSApp.deactivate() does not); showing any window or the menu bar panel unhides it.
+            if NSApp.isActive {
+                NSApp.hide(nil)
             }
         }
     }
 
-    func windowDidBecomeMain(_ notification: Foundation.Notification) {
-        if let window = (notification as NSNotification).object as? NSWindow,
-           window === mainWindow {
-            if !AppState.shared.hideDockIcon {
-                NSApp.setActivationPolicy(.regular)
-            }
+    // Covers every way a window opens (menu bar panel, summon shortcut, Mirror, Quick Share).
+    @objc private func anyWindowDidBecomeMain(_ notification: Foundation.Notification) {
+        guard NSApp.activationPolicy() != .regular else { return }
+        NSApp.setActivationPolicy(.regular)
+        // The menu bar only switches to the app's menus on the next activation. Skip it when
+        // another app is in front so a window opening in the background doesn't steal focus.
+        guard NSApp.isActive else { return }
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
         }
     }
 }
