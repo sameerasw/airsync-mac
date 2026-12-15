@@ -25,6 +25,9 @@ struct airsync_macApp: App {
     @StateObject private var macInfoSyncManager = MacInfoSyncManager.shared
 
     init() {
+        // A write to a socket or pipe whose peer has closed raises SIGPIPE, which terminates the
+        // process silently (no crash report). Ignore it: such writes fail with EPIPE instead.
+        signal(SIGPIPE, SIG_IGN)
 
         // Initialize NowPlayingPublisher for MPNowPlayingInfoCenter integration
         NowPlayingPublisher.shared.start()

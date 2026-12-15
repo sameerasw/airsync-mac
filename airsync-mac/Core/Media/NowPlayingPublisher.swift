@@ -11,6 +11,7 @@ import Foundation
 import AppKit
 import AVFoundation
 import MediaPlayer
+import CoreAudio
 
 final class NowPlayingPublisher {
     static let shared = NowPlayingPublisher()
@@ -35,13 +36,41 @@ final class NowPlayingPublisher {
     private let commandDebounceInterval: TimeInterval = 0.35
     private let stateUpdateDebounceInterval: TimeInterval = 0.35
 
+    /// Timestamp of the last change of the default audio output device (headphones connected,
+    /// disconnected or put back into their case).
+    private var lastOutputRouteChangeAt: Date = .distantPast
+    /// macOS sends play/pause to the Now Playing app when Bluetooth headphones disconnect or switch.
+    /// Those commands are not user intent, so they must not start or stop music on the phone.
+    private let outputRouteChangeQuietInterval: TimeInterval = 2.0
+    private var outputRouteListenerInstalled = false
+    /// How long a media command waits for a possible output-change notification before it is sent.
+    private let commandHoldInterval: TimeInterval = 0.6
+
     private init() {}
+
+    /// Records default-output-device changes so that the automatic play/pause macOS fires around
+    /// a headphone disconnect is not forwarded to Android.
+    private func installOutputRouteListener() {
+        guard !outputRouteListenerInstalled else { return }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain)
+        let status = AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main
+        ) { [weak self] _, _ in
+            self?.lastOutputRouteChangeAt = Date()
+            print("[NowPlayingPublisher] Default output device changed; ignoring media commands for a few seconds")
+        }
+        outputRouteListenerInstalled = (status == noErr)
+    }
 
     // MARK: - Public API
 
     /// Call once at app startup. Registers remote commands only.
     /// Silent audio is started/stopped separately based on the showInControlCenter setting.
     func start() {
+        installOutputRouteListener()
         registerRemoteCommands()
     }
 
@@ -183,11 +212,34 @@ final class NowPlayingPublisher {
         if timeSinceState < stateUpdateDebounceInterval {
             return .success
         }
-        
+        // Pausing something that is not playing must never reach the phone.
+        if action == "pause" && currentInfo?.isPlaying != true {
+            print("[NowPlayingPublisher] Dropped \(name): phone is not playing")
+            return .success
+        }
+        let previousCommandStamp = lastCommandSentAt
+        let wasPlaying = currentInfo?.isPlaying
         lastCommandSentAt = now
-        WebSocketServer.shared.sendAndroidMediaControl(action: action)
+
+        // The UI responds immediately; only the network send is held.
         optimisticUpdate?(self)
-        
+
+        // Hold the command briefly: when headphones disconnect, macOS may deliver the automatic
+        // play/pause before the default-output-change notification. Forward it only if no output
+        // change happened shortly before the command or during the hold.
+        DispatchQueue.main.asyncAfter(deadline: .now() + commandHoldInterval) { [weak self] in
+            guard let self = self else { return }
+            if self.lastOutputRouteChangeAt.timeIntervalSince(now) > -self.outputRouteChangeQuietInterval {
+                print("[NowPlayingPublisher] Dropped \(name): audio output changed (headphones)")
+                // Undo the optimistic state and don't let a dropped command debounce the next real one.
+                if optimisticUpdate != nil, let wasPlaying = wasPlaying {
+                    self.publishPlaybackStateUpdate(playing: wasPlaying)
+                }
+                self.lastCommandSentAt = previousCommandStamp
+                return
+            }
+            WebSocketServer.shared.sendAndroidMediaControl(action: action)
+        }
         return .success
     }
 

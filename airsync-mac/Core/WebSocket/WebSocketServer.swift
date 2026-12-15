@@ -23,6 +23,33 @@ class WebSocketServer: ObservableObject {
     internal var lastActivity: [ObjectIdentifier: Date] = [:]
     internal let activityTimeout: TimeInterval = 20.0
     
+    /// Numeric IP of the connected phone's WebSocket session (the real socket peer, not the IP the
+    /// phone reports about itself, which can be a VPN address).
+    func primaryPeerHost() -> String? {
+        lock.lock()
+        // Fail closed: without a primary session there is no trustworthy phone address.
+        let session = activeSessions.first { ObjectIdentifier($0) == primarySessionID }
+        lock.unlock()
+        guard let socket = session?.socket else { return nil }
+        // Swifter's peername() uses a 16-byte sockaddr, too small for the IPv6 (IPv4-mapped) peers
+        // of our dual-stack listener, so read the descriptor and use sockaddr_storage instead.
+        guard let fd = Mirror(reflecting: socket).children
+            .first(where: { $0.label == "socketFileDescriptor" })?.value as? Int32 else { return nil }
+        var storage = sockaddr_storage()
+        var len = socklen_t(MemoryLayout<sockaddr_storage>.size)
+        let ok = withUnsafeMutablePointer(to: &storage) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getpeername(fd, $0, &len) == 0 }
+        }
+        guard ok else { return nil }
+        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let rc = withUnsafePointer(to: &storage) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getnameinfo($0, len, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+            }
+        }
+        return rc == 0 ? String(cString: host) : nil
+    }
+
     @Published var symmetricKey: SymmetricKey?
     @Published var localPort: UInt16?
     @Published var localIPAddress: String?
@@ -37,18 +64,10 @@ class WebSocketServer: ObservableObject {
     internal let networkMonitorQueue = DispatchQueue(label: "com.airsync.networkmonitor", qos: .utility)
     internal let networkCheckInterval: TimeInterval = 10.0
     internal let lock = NSRecursiveLock()
-    internal let fileQueue = DispatchQueue(label: "com.airsync.fileio")
     private let jsonDecoder = JSONDecoder()
     
     internal var servers: [String: HttpServer] = [:]
     internal var isListeningOnAll = false
-
-    internal var incomingFiles: [String: IncomingFileIO] = [:]
-    internal var incomingFilesChecksum: [String: String] = [:]
-    internal var outgoingAcks: [String: Set<Int>] = [:]
-
-    internal let maxChunkRetries = 3
-    internal let ackWaitMs: UInt16 = 2000
 
     internal var lastKnownAdapters: [(name: String, address: String)] = []
     internal var lastLoggedSelectedAdapter: (name: String, address: String)? = nil
@@ -194,11 +213,7 @@ class WebSocketServer: ObservableObject {
                         }
                     }
 
-                    if message.type == .fileChunk || message.type == .fileChunkAck || message.type == .fileTransferComplete || message.type == .fileTransferInit {
-                         self.handleMessage(message, session: session)
-                    } else {
-                        DispatchQueue.main.async { self.handleMessage(message, session: session) }
-                    }
+                    DispatchQueue.main.async { self.handleMessage(message, session: session) }
                 } catch {
                     print("[websocket] JSON decode failed: \(error)")
                 }

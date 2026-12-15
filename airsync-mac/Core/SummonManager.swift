@@ -34,6 +34,17 @@ class SummonManager {
         }
     }
 
+    func captureScreenshot(completion: @escaping (Data?) -> Void) {
+        guard AppState.shared.adbConnected else {
+            presentNotConnectedAlert()
+            completion(nil)
+            return
+        }
+        ADBConnector.summonScreenshot { data in
+            DispatchQueue.main.async { completion(data) }
+        }
+    }
+
     private func handleSummonedScreenshot(data: Data) {
         guard let downloadsDirectory = try? FileManager.default.url(
             for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true
