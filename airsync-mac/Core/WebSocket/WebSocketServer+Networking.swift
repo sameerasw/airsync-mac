@@ -109,8 +109,14 @@ extension WebSocketServer {
         networkPathMonitor?.cancel()
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
-            guard path.status == .satisfied else { return }
-            self?.checkNetworkChange()
+            guard let self = self else { return }
+            guard path.status == .satisfied else {
+                self.lock.lock()
+                self.networkWasDown = true
+                self.lock.unlock()
+                return
+            }
+            self.handleNetworkAvailable()
         }
         monitor.start(queue: networkMonitorQueue)
         networkPathMonitor = monitor
@@ -130,7 +136,8 @@ extension WebSocketServer {
 
     /// Monitors network adapter state changes.
     /// Triggers a WebSocket server restart if the active IP address changes to maintain connectivity.
-    func checkNetworkChange() {
+    @discardableResult
+    func checkNetworkChange() -> Bool {
         let adapters = getAvailableNetworkAdapters()
         let chosenIP = getLocalIPAddress(adapterName: AppState.shared.selectedNetworkAdapterName)
 
@@ -166,6 +173,7 @@ extension WebSocketServer {
                     self.stop()
                     self.start(port: Defaults.serverPort)
                 }
+                return true
             } else if lastIP == nil {
                 DispatchQueue.main.async {
                     self.lock.lock()
@@ -174,5 +182,6 @@ extension WebSocketServer {
                 }
             }
         }
+        return false
     }
 }
