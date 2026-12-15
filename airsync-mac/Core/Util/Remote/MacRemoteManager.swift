@@ -89,7 +89,7 @@ class MacRemoteManager: ObservableObject {
     func simulateMouseRelativeMove(dx: CGFloat, dy: CGFloat) {
         // CGEvent's location is already in global CoreGraphics coordinates (top-left of the primary display),
         // so it stays correct with multiple displays, unlike flipping NSEvent.mouseLocation with one screen's height.
-        let currentPos = CGEvent(source: nil)?.location ?? .zero
+        guard let currentPos = CGEvent(source: nil)?.location else { return }
         let newPos = CGPoint(x: currentPos.x + dx, y: currentPos.y + dy)
         
         if let event = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: newPos, mouseButton: .left) {
@@ -98,8 +98,8 @@ class MacRemoteManager: ObservableObject {
     }
     
     func simulateMouseClick(button: CGMouseButton, isDown: Bool) {
-        let currentPos = CGEvent(source: nil)?.location ?? .zero
-        
+        guard let currentPos = CGEvent(source: nil)?.location else { return }
+
         let mouseType: CGEventType
         switch button {
         case .left: mouseType = isDown ? .leftMouseDown : .leftMouseUp
