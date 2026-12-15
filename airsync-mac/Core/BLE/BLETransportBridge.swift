@@ -36,6 +36,8 @@ class BLETransportBridge {
         
         DispatchQueue.main.async {
             switch type {
+            case "lock":
+                AppState.shared.isAndroidLocked = action == "1"
             case "media":
                 WebSocketServer.shared.handleMediaControl(action: action)
             case "volume":

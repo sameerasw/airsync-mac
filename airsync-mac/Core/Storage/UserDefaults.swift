@@ -123,7 +123,7 @@ extension UserDefaults {
     }
 
     var directKeyInput: Bool {
-        get { bool(forKey: Keys.directKeyInput)}
+        get { object(forKey: Keys.directKeyInput) == nil ? true : bool(forKey: Keys.directKeyInput) }
         set { set(newValue, forKey: Keys.directKeyInput)}
     }
     

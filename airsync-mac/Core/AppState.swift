@@ -224,6 +224,14 @@ class AppState: ObservableObject {
 
         // Cleanup stale WebDAV mounts from previous sessions
         WebDAVManager.shared.unmount()
+
+        ScreenLockMonitor.shared.start()
+    }
+
+    @Published var isMediaGridOpen = false
+
+    @Published var isAndroidLocked: Bool = false {
+        didSet { ScrcpyServerManager.shared.phoneLockChanged() }
     }
 
     @Published var minAndroidVersion = Bundle.main.infoDictionary?["AndroidVersion"] as? String ?? "2.0.0"
@@ -243,6 +251,8 @@ class AppState: ObservableObject {
                     WebDAVManager.shared.mount(ipAddress: newDevice.ipAddress, port: 9081, volumeName: newDevice.name)
                 }
             } else {
+                isAndroidLocked = false
+                isMediaGridOpen = false
                 recentApps = []
                 WebDAVManager.shared.unmount()
             }
@@ -398,6 +408,10 @@ class AppState: ObservableObject {
         didSet {
             if !adbConnected {
                 adbConnectionMode = nil
+            } else if !oldValue,
+                      UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey),
+                      !isNativeMirroring {
+                isNativeMirroring = true
             }
         }
     }
@@ -1237,6 +1251,11 @@ class AppState: ObservableObject {
                 WebSocketServer.shared.sendDisconnectRequest()
             }
 
+            self.isNativeMirroring = false
+            self.isNativeDesktopMirroring = false
+            self.isSidebarMirroring = false
+            ScrcpyServerManager.shared.stopActiveSession()
+
             // Then locally reset state
             self.device = nil
             self.isConnectionWeak = false
@@ -1523,7 +1542,6 @@ class AppState: ObservableObject {
     }
 
     func sendClipboardToAndroid(text: String, sensitive: Bool = false) {
-        // JSONSerialization escapes backslashes, newlines and control characters correctly.
         var data: [String: Any] = ["text": text]
         if sensitive { data["sensitive"] = true }
         guard let json = try? JSONSerialization.data(withJSONObject: ["type": "clipboardUpdate", "data": data]),
