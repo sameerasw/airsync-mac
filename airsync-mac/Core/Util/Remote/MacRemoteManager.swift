@@ -50,7 +50,7 @@ class MacRemoteManager: ObservableObject {
     }
     
     deinit {
-        stopVolumeMonitoring()
+        volumeCheckTimer?.invalidate()
     }
     
     // MARK: - Permissions
@@ -372,7 +372,12 @@ class MacRemoteManager: ObservableObject {
     
     // MARK: - Monitoring & Sync
     
+    // Callers are often socket threads with no running run loop, so the timer is managed on main
     func startVolumeMonitoring() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.startVolumeMonitoring() }
+            return
+        }
         guard !isMonitoring else { return }
         isMonitoring = true
         print("[MacRemoteManager] Starting volume monitoring")
@@ -386,6 +391,10 @@ class MacRemoteManager: ObservableObject {
     }
     
     func stopVolumeMonitoring() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.stopVolumeMonitoring() }
+            return
+        }
         guard isMonitoring else { return }
         isMonitoring = false
         print("[MacRemoteManager] Stopping volume monitoring")
