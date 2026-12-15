@@ -29,7 +29,7 @@ final class ScrcpyServerManager {
 
     private let serverLocalPath = Bundle.main.path(forResource: "scrcpy-server", ofType: nil)
     private let serverRemotePath = "/data/local/tmp/scrcpy-server"
-    private let serverVersion = "4.1"
+    private let serverVersion = "5.1"
     private let maxRetries = 3
 
     private var currentSession: UUID?
