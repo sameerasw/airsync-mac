@@ -8,6 +8,7 @@ import Swifter
 import CryptoKit
 import UserNotifications
 import CoreGraphics
+import AppKit
 
 extension WebSocketServer {
     
@@ -38,6 +39,12 @@ extension WebSocketServer {
             handleNotificationUpdate(message)
         case .status:
             handleStatusUpdate(message)
+        case .lockStatus:
+            handleLockStatus(message)
+        case .mediaDragStart:
+            handleMediaDragStart(message)
+        case .mediaGridState:
+            handleMediaGridState(message)
         case .dismissalResponse:
             handleDismissalResponse(message)
         case .mediaControlResponse:
@@ -63,6 +70,35 @@ extension WebSocketServer {
     }
 
     // MARK: - Private Handlers
+
+    private func handleMediaGridState(_ message: Message) {
+        guard let dict = message.data.value as? [String: Any],
+              let isOpen = dict["isOpen"] as? Bool else { return }
+        DispatchQueue.main.async {
+            AppState.shared.isMediaGridOpen = isOpen
+        }
+    }
+
+    private func handleMediaDragStart(_ message: Message) {
+        guard let dict = message.data.value as? [String: Any],
+              let path = dict["path"] as? String, !path.isEmpty else { return }
+        let name = dict["name"] as? String ?? (path as NSString).lastPathComponent
+        let thumbnail = (dict["thumbnail"] as? String)
+            .flatMap { Data(base64Encoded: $0) }
+            .flatMap { NSImage(data: $0) }
+        let sizeFraction = (dict["sizeFraction"] as? NSNumber)?.doubleValue ?? 0
+        DispatchQueue.main.async {
+            MediaDragCoordinator.shared.announce(path: path, name: name, thumbnail: thumbnail, sizeFraction: CGFloat(sizeFraction))
+        }
+    }
+
+    private func handleLockStatus(_ message: Message) {
+        guard let dict = message.data.value as? [String: Any],
+              let isLocked = dict["isLocked"] as? Bool else { return }
+        DispatchQueue.main.async {
+            AppState.shared.isAndroidLocked = isLocked
+        }
+    }
 
     /// Processes initial device handshake.
     /// Handles device registration, wallpaper syncing, and IP conflict resolution for local network priority.
@@ -109,6 +145,10 @@ extension WebSocketServer {
                 adbPorts: adbPorts,
                 deviceId: deviceId
             )
+
+            if let isLocked = dict["isLocked"] as? Bool {
+                AppState.shared.isAndroidLocked = isLocked
+            }
 
             if let base64 = dict["wallpaper"] as? String {
                 AppState.shared.currentDeviceWallpaperBase64 = base64
@@ -656,7 +696,8 @@ extension WebSocketServer {
     private func handleClipboardUpdate(_ message: Message) {
         if let dict = message.data.value as? [String: Any],
            let text = dict["text"] as? String {
-            AppState.shared.updateClipboardFromAndroid(text)
+            let sensitive = (dict["sensitive"] as? Bool) ?? false
+            AppState.shared.updateClipboardFromAndroid(text, sensitive: sensitive)
         }
     }
 
@@ -702,7 +743,8 @@ extension WebSocketServer {
             exactDeviceName: exactDeviceName,
             isPlusSubscription: isPlusSubscription,
             version: appVersion,
-            savedAppPackages: savedAppPackages
+            savedAppPackages: savedAppPackages,
+            isLocked: ScreenLockMonitor.shared.isLocked
         )
 
         do {

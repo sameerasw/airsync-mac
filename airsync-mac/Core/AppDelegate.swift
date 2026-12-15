@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Foundation.Notification) {
         CrashManager.shared.install()
+        // KSCrash monitors SIGPIPE as a fatal signal and replaces the SIG_IGN set in App.init().
+        signal(SIGPIPE, SIG_IGN)
         CrashManager.shared.checkAndNotify(mode: AppState.shared.crashReportingMode)
 
         // Dock icon visibility is now controlled by AppState.hideDockIcon

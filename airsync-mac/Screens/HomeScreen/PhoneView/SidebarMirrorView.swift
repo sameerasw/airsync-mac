@@ -13,6 +13,7 @@ struct SidebarMirrorView: View {
     @StateObject private var streamClient = ScrcpyStreamClient.shared
     @State private var isMirroring = false
     @State private var errorMessage: String?
+    @State private var session: UUID?
 
     private var safeRatio: CGFloat {
         if streamClient.videoWidth > 0 && streamClient.videoHeight > 0 {
@@ -25,6 +26,7 @@ struct SidebarMirrorView: View {
         ZStack {
             if isMirroring {
                 MetalVideoView(streamClient: streamClient)
+                    .overlay { LockedMirrorOverlay() }
                     .overlay {
                         if streamClient.videoWidth == 0 {
                             ProgressView()
@@ -58,17 +60,22 @@ struct SidebarMirrorView: View {
 
     private func startMirroring() {
         errorMessage = nil
-        ScrcpyServerManager.shared.startMirroringSession(appState: AppState.shared, streamClient: streamClient) { success, errorMsg in
-            if success {
-                self.isMirroring = true
-            } else {
-                self.errorMessage = errorMsg
+        session = ScrcpyServerManager.shared.startMirroringSession(appState: AppState.shared, streamClient: streamClient) { state in
+            switch state {
+            case .connecting:
+                errorMessage = nil
+                isMirroring = false
+            case .streaming:
+                isMirroring = true
+            case .failed(let message):
+                errorMessage = message
+                isMirroring = false
             }
         }
     }
-    
+
     private func stopMirroring() {
-        ScrcpyServerManager.shared.stopMirroringSession(streamClient: streamClient)
+        ScrcpyServerManager.shared.stopMirroringSession(session, streamClient: streamClient)
         isMirroring = false
     }
 }
