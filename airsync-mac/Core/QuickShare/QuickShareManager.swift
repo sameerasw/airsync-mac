@@ -227,9 +227,25 @@ public class QuickShareManager: NSObject, ObservableObject, MainAppDelegate, Sha
     
     // MARK: - MainAppDelegate (Incoming)
     
-    public func obtainUserConsent(for transfer: TransferMetadata, from device: RemoteDeviceInfo) {
-        // Auto-accept if enabled and sender matches connected device
-        if AppState.shared.autoAcceptQuickShare,
+    /// Strips IPv6 zone ids and IPv4-mapped prefixes so "::ffff:192.168.1.99" == "192.168.1.99".
+    private static func normalizedHost(_ host: String?) -> String? {
+        guard var h = host?.lowercased(), !h.isEmpty else { return nil }
+        if let zone = h.firstIndex(of: "%") { h = String(h[..<zone]) }
+        if h.hasPrefix("::ffff:") { h = String(h.dropFirst(7)) }
+        return h
+    }
+
+    public func obtainUserConsent(for transfer: TransferMetadata, from device: RemoteDeviceInfo, remoteHost: String?) {
+        // Auto-accept only when the sender has the connected phone's name AND connects from the
+        // same address as the phone's AirSync connection. The name alone can be set by anyone nearby.
+        let senderHost = Self.normalizedHost(remoteHost)
+        let phoneHost = Self.normalizedHost(WebSocketServer.shared.primaryPeerHost())
+        let sameDevice = senderHost != nil && senderHost == phoneHost
+        if AppState.shared.autoAcceptQuickShare && !sameDevice,
+           device.name == AppState.shared.device?.name {
+            print("[quickshare] Not auto-accepting: sender \(senderHost ?? "?") != phone \(phoneHost ?? "?")")
+        }
+        if AppState.shared.autoAcceptQuickShare, sameDevice,
            let connectedDeviceName = AppState.shared.device?.name,
            device.name == connectedDeviceName {
             print("[quickshare] Auto-accepting transfer \(transfer.id) from \(device.name)")
