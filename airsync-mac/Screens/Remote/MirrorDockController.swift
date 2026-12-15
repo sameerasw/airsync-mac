@@ -65,6 +65,8 @@ final class MirrorDockController: ObservableObject {
     private var pendingAppearance: DispatchWorkItem?
     private let edgeDistance: CGFloat = 2
     private let edgeArmDistance: CGFloat = 40
+    private let dragRevealDistance: CGFloat = 28
+    private var dragPasteboardCount = NSPasteboard(name: .drag).changeCount
     private var requiredPressure: CGFloat {
         let stored = UserDefaults.standard.object(forKey: Self.pressureKey) as? Double ?? Self.defaultPressure
         return min(Self.pressureRange.upperBound, max(Self.pressureRange.lowerBound, stored))
@@ -168,8 +170,9 @@ final class MirrorDockController: ObservableObject {
         move(to: dockedFrame(for: dockedEdge), animated: false)
     }
 
-    func reveal(animated: Bool = true, byHover: Bool = false) {
+    func reveal(animated: Bool = true, byHover: Bool = false, forDrag: Bool = false) {
         guard let window, let edge = dockedEdge, let visible = dockScreen?.visibleFrame else { return }
+        let forDrag = forDrag || isContentDragActive
         cancelBurst()
         dockedEdge = nil
         peek = .hidden
@@ -181,14 +184,14 @@ final class MirrorDockController: ObservableObject {
 
         var frame = window.frame
         frame.origin.x = edge == .left ? visible.minX + restoreMargin : visible.maxX - frame.width - restoreMargin
-        if byHover, animated, UserDefaults.standard.bool(forKey: Self.hoverHintKey), let screen = dockScreen {
+        if byHover, animated, !forDrag, UserDefaults.standard.bool(forKey: Self.hoverHintKey), let screen = dockScreen {
             hint.dismiss()
             burstOpen(window, to: frame, from: edge, on: screen)
         } else {
             hint.hide()
             move(to: frame, animated: animated)
         }
-        if byHover { takeFocus() }
+        if byHover && !forDrag { takeFocus() }
     }
 
     private func burstOpen(_ window: NSWindow, to frame: NSRect, from edge: Edge, on screen: NSScreen) {
@@ -291,6 +294,7 @@ final class MirrorDockController: ObservableObject {
     }
 
     func pointerMoved(to mouse: NSPoint, time: TimeInterval, isPressed: Bool) {
+        if !isPressed { dragPasteboardCount = NSPasteboard(name: .drag).changeCount }
         if let edge = dockedEdge {
             trackDocked(edge, mouse: mouse, time: time, isPressed: isPressed)
         } else if isHoverRevealed {
@@ -298,9 +302,21 @@ final class MirrorDockController: ObservableObject {
         }
     }
 
+    private var isContentDragActive: Bool {
+        NSEvent.pressedMouseButtons != 0 && NSPasteboard(name: .drag).changeCount != dragPasteboardCount
+    }
+
     private func trackDocked(_ edge: Edge, mouse: NSPoint, time: TimeInterval, isPressed: Bool) {
         guard let window, let screen = dockScreen else { return }
         let isLevel = mouse.y >= window.frame.minY - 40 && mouse.y <= window.frame.maxY + 40
+
+        if isContentDragActive {
+            hint.hide()
+            if isLevel, distance(from: mouse, to: edge, of: screen.frame) <= dragRevealDistance {
+                reveal(byHover: true, forDrag: true)
+            }
+            return
+        }
 
         if hoverInteractions {
             trackEdge(edge, on: screen, mouse: mouse, time: time, isLevel: isLevel, isPressed: isPressed)
@@ -392,6 +408,7 @@ final class MirrorDockController: ObservableObject {
 
     private func startTracking() {
         guard pointerTimer == nil else { return }
+        dragPasteboardCount = NSPasteboard(name: .drag).changeCount
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.pointerMoved(to: NSEvent.mouseLocation, time: ProcessInfo.processInfo.systemUptime, isPressed: NSEvent.pressedMouseButtons != 0)

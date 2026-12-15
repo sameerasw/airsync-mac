@@ -29,6 +29,7 @@ struct ScrcpyBaseMirrorView: View {
     @State private var wallpaper: NSImage?
     @State private var isHovering = false
     @State private var isIdleDisconnected = false
+    @State private var isDropTargeted = false
     @State private var lockDisconnectTask: Task<Void, Never>?
     @State private var currentWindow: NSWindow?
     @State private var isWindowActive = false
@@ -152,8 +153,19 @@ struct ScrcpyBaseMirrorView: View {
 
                 mainMirrorContent
                     .dropDestination(for: URL.self) { urls, _ in
-                        ScrcpyServerManager.shared.importFiles(urls.filter(\.isFileURL), streamClient: streamClient)
-                        return isMirroring
+                        let files = urls.filter(\.isFileURL)
+                        guard isMirroring, !files.isEmpty else { return false }
+                        ScrcpyServerManager.shared.importFiles(files, streamClient: streamClient)
+                        return true
+                    } isTargeted: { isDropTargeted = $0 }
+                    .dropDestination(for: String.self) { items, _ in
+                        let text = items.filter { URL(string: $0)?.isFileURL != true }.joined(separator: "\n")
+                        guard isMirroring, !text.isEmpty else { return false }
+                        ScrcpyControlClient.shared.setClipboard(text, paste: true)
+                        return true
+                    } isTargeted: { isDropTargeted = $0 }
+                    .overlay {
+                        if isDropTargeted && isMirroring { dropHighlight }
                     }
                     .overlay(alignment: .bottom) {
                         if let notice = streamClient.notice {
@@ -256,6 +268,21 @@ struct ScrcpyBaseMirrorView: View {
             sideController.hide()
             stopMirroring()
         }
+    }
+
+    private var dropHighlight: some View {
+        RoundedRectangle(cornerRadius: max(contentCornerRadius, 16))
+            .strokeBorder(Color.accentColor, lineWidth: 3)
+            .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: max(contentCornerRadius, 16)))
+            .overlay {
+                Label(L("mirror.drop.send"), systemImage: "square.and.arrow.down")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .glassBoxIfAvailable(radius: 14)
+            }
+            .allowsHitTesting(false)
+            .transition(.opacity)
     }
 
     private var wallpaperView: some View {
