@@ -403,8 +403,8 @@ struct ScrcpyBaseMirrorView: View {
             dock.onSettled = { updateNavbarVisibility() }
             dock.onHandleClick = { beginFromDock() }
             if UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey), !hasDockedAtStart {
-                hasDockedAtStart = true
                 dock.dockInitially()
+                hasDockedAtStart = dock.dockedEdge != nil
             }
         }
         observeWindow(window)
@@ -431,6 +431,7 @@ struct ScrcpyBaseMirrorView: View {
         windowObservers = [
             observe(NSWindow.willCloseNotification) { _ in
                 dock.reset()
+                hasDockedAtStart = false
                 if desktopMode {
                     AppState.shared.isNativeDesktopMirroring = false
                 } else {

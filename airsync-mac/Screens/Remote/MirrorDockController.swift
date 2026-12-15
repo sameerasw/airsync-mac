@@ -117,11 +117,19 @@ final class MirrorDockController: ObservableObject {
     }
 
     func dockInitially() {
-        guard let window, dockedEdge == nil else { return }
+        guard let window else { return }
+        if dockedEdge != nil {
+            reset()
+            dockedEdge = nil
+        }
         let defaults = UserDefaults.standard
         let saved = defaults.string(forKey: Self.lastEdgeKey).flatMap { $0 == "left" ? Edge.left : Edge.right } ?? .right
         if let y = defaults.object(forKey: Self.lastYKey) as? Double {
-            window.setFrameOrigin(NSPoint(x: window.frame.origin.x, y: y))
+            var origin = NSPoint(x: window.frame.origin.x, y: y)
+            if let visible = (screen(for: window) ?? NSScreen.main)?.visibleFrame {
+                origin.y = min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - window.frame.height))
+            }
+            window.setFrameOrigin(origin)
         }
         dock(saved)
         if dockedEdge == nil { dock(saved == .left ? .right : .left) }
