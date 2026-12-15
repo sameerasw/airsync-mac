@@ -7,7 +7,11 @@ class BonjourServiceAdvertiser: NSObject, NetServiceDelegate {
     private let queue = DispatchQueue(label: "com.airsync.bonjour.advertiser")
     private var isAdvertising = false
     
+    // NetService is not thread-safe: start/stop/publish all run on the main thread.
+    // (2026-12-04 crash: stop() on main raced publishService() from the path monitor queue after a
+    // wake, EXC_BAD_ACCESS in -[NSNetService stop].)
     func start() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.start() }; return }
         guard !isAdvertising else { return }
         isAdvertising = true
         
@@ -16,6 +20,7 @@ class BonjourServiceAdvertiser: NSObject, NetServiceDelegate {
     }
     
     func stop() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.stop() }; return }
         guard isAdvertising else { return }
         isAdvertising = false
         
@@ -30,8 +35,9 @@ class BonjourServiceAdvertiser: NSObject, NetServiceDelegate {
         
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
-            guard let self = self, self.isAdvertising else { return }
-            if path.status == .satisfied {
+            guard path.status == .satisfied else { return }
+            DispatchQueue.main.async {
+                guard let self = self, self.isAdvertising else { return }
                 print("[Bonjour] Network interface changed, re-publishing service")
                 self.publishService()
             }
