@@ -65,6 +65,8 @@ final class LazyFileDragger: NSObject, NSDraggingSource {
     private static let morphDuration: TimeInterval = 0.3
 
     private var timer: Timer?
+    private var awayTimer: Timer?
+    private static let awayDistance: CGFloat = 80
     private var spinnerAngle: CGFloat = 0
     private let spinnerSize = NSSize(width: 64, height: 64)
 
@@ -120,6 +122,22 @@ final class LazyFileDragger: NSObject, NSDraggingSource {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
 
+        awayTimer?.invalidate()
+        awayTimer = nil
+        if let windowFrame = view.window?.frame {
+            let zone = windowFrame.insetBy(dx: -Self.awayDistance, dy: -Self.awayDistance)
+            let away = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] timer in
+                MainActor.assumeIsolated {
+                    guard !zone.contains(NSEvent.mouseLocation) else { return }
+                    timer.invalidate()
+                    self?.awayTimer = nil
+                    MirrorDockController.current?.tuckAwayAfterDragOut()
+                }
+            }
+            RunLoop.main.add(away, forMode: .common)
+            awayTimer = away
+        }
+
         produce { url in
             payload.complete(url)
             DispatchQueue.main.async {
@@ -151,6 +169,30 @@ final class LazyFileDragger: NSObject, NSDraggingSource {
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         timer?.invalidate()
         timer = nil
+        awayTimer?.invalidate()
+        awayTimer = nil
+        guard operation != [] else { return }
+        Self.activateApp(at: screenPoint)
+    }
+
+    /// A drop doesn't activate the target app, so the mirror window would stay key. Hand focus to
+    /// whatever app is under the drop point, which also lets a docked mirror window tuck away.
+    private static func activateApp(at screenPoint: NSPoint) {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let point = CGPoint(x: screenPoint.x, y: primaryHeight - screenPoint.y)
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+
+        for window in windows {
+            guard let layer = window[kCGWindowLayer as String] as? Int, layer == 0,
+                  let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
+                  let boundsDict = window[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict),
+                  bounds.contains(point) else { continue }
+            NSRunningApplication(processIdentifier: pid)?.activate()
+            return
+        }
     }
 
     private static func tile(image: NSImage, size: CGFloat, angle: CGFloat?) -> NSImage {

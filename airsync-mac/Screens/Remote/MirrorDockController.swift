@@ -87,7 +87,10 @@ final class MirrorDockController: ObservableObject {
         UserDefaults.standard.string(forKey: Self.sensitivityKey).flatMap(Sensitivity.init) ?? .edge
     }
 
+    static weak var current: MirrorDockController?
+
     func attach(to window: NSWindow) {
+        Self.current = self
         if self.window !== window { originalBehavior = window.collectionBehavior }
         self.window = window
         updatePlacement()
@@ -452,6 +455,13 @@ final class MirrorDockController: ObservableObject {
         pointerTimer = nil
         pushMonitors.forEach { NSEvent.removeMonitor($0) }
         pushMonitors = []
+    }
+
+    func tuckAwayAfterDragOut() {
+        guard let edge = homeEdge, dockedEdge == nil, !isDragging else { return }
+        dock(edge)
+        giveBackFocus()
+        if NSApp.isActive { NSApp.deactivate() }
     }
 
     func windowResignedKey() {
