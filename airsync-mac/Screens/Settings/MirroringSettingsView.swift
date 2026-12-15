@@ -35,6 +35,7 @@ struct MirroringSettingsView: View {
     @AppStorage(MirrorDockController.hoverHintKey) private var dockHoverHint = false
     @AppStorage(MirrorDockController.alwaysOnTopKey) private var mirrorAlwaysOnTop = false
     @AppStorage(MirrorDockController.allSpacesKey) private var mirrorOnAllSpaces = false
+    @AppStorage(LockedMirrorOverlay.disconnectAfterKey) private var disconnectAfterLocked = LockedMirrorOverlay.defaultDisconnectMinutes
     @AppStorage(MirrorDockController.pressureKey) private var dockPressure = MirrorDockController.defaultPressure
 
     var body: some View {
@@ -80,6 +81,21 @@ struct MirroringSettingsView: View {
                     icon: "lock.iphone",
                     isOn: $showMirrorLockedState
                 )
+
+                HStack {
+                    Label(L("settings.mirroring.disconnectAfterLocked"), systemImage: "lock.rotation")
+                    Spacer()
+                    Picker("", selection: $disconnectAfterLocked) {
+                        ForEach(LockedMirrorOverlay.disconnectOptions, id: \.self) { minutes in
+                            Text(minutes == 0
+                                 ? L("settings.mirroring.disconnectAfterLocked.never")
+                                 : String(format: L("settings.mirroring.disconnectAfterLocked.minutes"), minutes))
+                                .tag(minutes)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
 
                 SettingsToggleView(
                     name: L("settings.mirroring.alwaysOnTop"),

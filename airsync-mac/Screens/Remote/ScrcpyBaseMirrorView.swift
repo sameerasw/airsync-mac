@@ -28,12 +28,15 @@ struct ScrcpyBaseMirrorView: View {
     @State private var hasResizedDisplay = false
     @State private var wallpaper: NSImage?
     @State private var isHovering = false
+    @State private var isIdleDisconnected = false
+    @State private var lockDisconnectTask: Task<Void, Never>?
     @State private var currentWindow: NSWindow?
     @State private var isWindowActive = false
     @State private var navbarController = NavbarWindowController()
     @State private var sideController = SideControlWindowController()
     @StateObject private var dock = MirrorDockController()
     @AppStorage("showMirrorControls") private var showMirrorControls = true
+    @AppStorage(LockedMirrorOverlay.disconnectAfterKey) private var disconnectAfterLocked = LockedMirrorOverlay.defaultDisconnectMinutes
     @AppStorage(MirrorDockController.alwaysOnTopKey) private var mirrorAlwaysOnTop = false
     @AppStorage(MirrorDockController.allSpacesKey) private var mirrorOnAllSpaces = false
 
@@ -85,7 +88,12 @@ struct ScrcpyBaseMirrorView: View {
     @ViewBuilder
     private var mainMirrorContent: some View {
         ZStack(alignment: .top) {
-            if isMirroring {
+            if isIdleDisconnected {
+                LockedMirrorOverlay(isDisconnected: true, onReconnect: reconnectAfterIdle)
+                    .aspectRatio(safeRatio, contentMode: .fit)
+                    .cornerRadius(contentCornerRadius)
+                    .transition(.opacity)
+            } else if isMirroring {
                 metalView
             } else {
                 connectionStatusView
@@ -198,6 +206,12 @@ struct ScrcpyBaseMirrorView: View {
         }
         .onChange(of: isHovering) { _, newValue in
             updateWindowUI(isHovering: newValue)
+        }
+        .onChange(of: appState.isAndroidLocked) { _, _ in
+            scheduleLockDisconnect()
+        }
+        .onChange(of: disconnectAfterLocked) { _, _ in
+            scheduleLockDisconnect()
         }
         .onChange(of: isMirroring) { _, newValue in
             if !newValue { isHovering = false }
@@ -436,7 +450,28 @@ struct ScrcpyBaseMirrorView: View {
         }
     }
 
+    private func scheduleLockDisconnect() {
+        lockDisconnectTask?.cancel()
+        lockDisconnectTask = nil
+        guard !desktopMode, appState.isAndroidLocked, !isIdleDisconnected, disconnectAfterLocked > 0 else { return }
+        let delay = Duration.seconds(disconnectAfterLocked * 60)
+        lockDisconnectTask = Task {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, appState.isAndroidLocked else { return }
+            stopMirroring()
+            withAnimation(.easeInOut(duration: 0.25)) { isIdleDisconnected = true }
+        }
+    }
+
+    private func reconnectAfterIdle() {
+        withAnimation(.easeInOut(duration: 0.25)) { isIdleDisconnected = false }
+        startMirroring()
+        scheduleLockDisconnect()
+    }
+
     private func stopMirroring() {
+        lockDisconnectTask?.cancel()
+        lockDisconnectTask = nil
         pendingResize?.cancel()
         ScrcpyServerManager.shared.stopMirroringSession(session, streamClient: streamClient)
         isMirroring = false

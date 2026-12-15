@@ -6,13 +6,20 @@
 import SwiftUI
 
 struct LockedMirrorOverlay: View {
+    static let disconnectAfterKey = "mirrorDisconnectAfterLockedMinutes"
+    static let defaultDisconnectMinutes = 5
+    static let disconnectOptions = [0, 1, 5, 10, 30]
+
+    var isDisconnected = false
+    var onReconnect: () -> Void = {}
+
     @ObservedObject private var appState = AppState.shared
     @AppStorage("showMirrorLockedState") private var isEnabled = false
     @State private var isRevealed = false
     @State private var wallpaper: NSImage?
 
     private var isCovering: Bool {
-        isEnabled && appState.isAndroidLocked && !isRevealed
+        isDisconnected || (isEnabled && appState.isAndroidLocked && !isRevealed)
     }
 
     var body: some View {
@@ -21,8 +28,12 @@ struct LockedMirrorOverlay: View {
                 cover
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        ScrcpyServerManager.shared.unlockDevice()
-                        isRevealed = true
+                        if isDisconnected {
+                            onReconnect()
+                        } else {
+                            ScrcpyServerManager.shared.unlockDevice()
+                            isRevealed = true
+                        }
                     }
                     .transition(.opacity)
             }
@@ -61,7 +72,7 @@ struct LockedMirrorOverlay: View {
 
                     Spacer()
 
-                    Text(L("mirror.locked.unlockPhone"))
+                    Text(L(isDisconnected ? "mirror.locked.tapToReconnect" : "mirror.locked.unlockPhone"))
                         .font(.system(size: 13, weight: .medium, design: .rounded))
                         .multilineTextAlignment(.center)
                         .opacity(0.8)
@@ -70,8 +81,16 @@ struct LockedMirrorOverlay: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 36, weight: .semibold))
+                    VStack(spacing: 14) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 36, weight: .semibold))
+                        if isDisconnected {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 18, weight: .semibold))
+                                .padding(10)
+                                .background(.white.opacity(0.18), in: Circle())
+                        }
+                    }
                 }
                 .foregroundStyle(.white)
             }
