@@ -24,6 +24,11 @@ class MacInfoSyncManager: ObservableObject {
     private var lastSentSnapshot: Snapshot?
     
     private var lastSentArtworkHash: String?
+    // The phone interpolates the position from the last report, so a status is only needed when the
+    // reported position drifts from that prediction (a seek), not on every tick.
+    private var lastSentElapsed: Double = 0
+    private var lastSentAt: Date = .distantPast
+    private let seekThreshold: TimeInterval = 2.0
 
     // Mirrors the payload fields we send so equality check is accurate and cheap
     private struct Snapshot: Equatable {
@@ -105,6 +110,8 @@ class MacInfoSyncManager: ObservableObject {
             self.lastSentInfo = nil
             self.lastSentSnapshot = nil
             self.lastSentArtworkHash = nil
+            self.lastSentElapsed = 0
+            self.lastSentAt = .distantPast
         }
     }
 
@@ -225,6 +232,15 @@ class MacInfoSyncManager: ObservableObject {
             artworkToSend = nil
         }
 
+        let reportedElapsed = info.elapsedTime ?? 0
+        let isPlayingNow = info.isPlaying ?? false
+        let expectedElapsed = lastSentElapsed
+            + (isPlayingNow ? Date().timeIntervalSince(lastSentAt) * (info.playbackRate ?? 1.0) : 0)
+        let hasSought = abs(reportedElapsed - expectedElapsed) > seekThreshold
+        let elapsedForSnapshot = hasSought
+            ? Int(reportedElapsed)
+            : (lastSentSnapshot?.music?.elapsedTime ?? Int(reportedElapsed))
+
         // Build snapshot mirroring the payload we would send
         let musicSnapshot: Snapshot.Music? = {
             guard shouldIncludeMusicInfo else { return nil }
@@ -236,7 +252,7 @@ class MacInfoSyncManager: ObservableObject {
                 isMuted: MacRemoteManager.shared.lastVolumeLevel == 0,
                 albumArt: currentHash ?? "", // Use hash for snapshot comparison
                 likeStatus: "none", // must match payload default
-                elapsedTime: Int(info.elapsedTime ?? 0),
+                elapsedTime: elapsedForSnapshot,
                 duration: Int(info.duration ?? 0)
             )
         }()
@@ -268,6 +284,8 @@ class MacInfoSyncManager: ObservableObject {
         lastSentSnapshot = snapshot
         if shouldIncludeMusicInfo { 
             lastSentInfo = info
+            lastSentElapsed = reportedElapsed
+            lastSentAt = Date()
             if let sent = artworkToSend {
                 lastSentArtworkHash = sent.isEmpty ? nil : currentHash
             }
