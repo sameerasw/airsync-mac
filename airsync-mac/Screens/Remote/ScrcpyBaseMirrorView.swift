@@ -29,6 +29,8 @@ struct ScrcpyBaseMirrorView: View {
     @State private var wallpaper: NSImage?
     @State private var isHovering = false
     @State private var isIdleDisconnected = false
+    @State private var isAwaitingStart = false
+    @State private var hasDockedAtStart = false
     @State private var isDropTargeted = false
     @State private var lockDisconnectTask: Task<Void, Never>?
     @State private var currentWindow: NSWindow?
@@ -89,7 +91,10 @@ struct ScrcpyBaseMirrorView: View {
     @ViewBuilder
     private var mainMirrorContent: some View {
         ZStack(alignment: .top) {
-            if isIdleDisconnected {
+            if isAwaitingStart {
+                startPromptView
+                    .transition(.opacity)
+            } else if isIdleDisconnected {
                 LockedMirrorOverlay(isDisconnected: true, onReconnect: reconnectAfterIdle)
                     .aspectRatio(safeRatio, contentMode: .fit)
                     .cornerRadius(contentCornerRadius)
@@ -209,7 +214,11 @@ struct ScrcpyBaseMirrorView: View {
                     dismissWindow(id: windowId)
                     return
                 }
-                startMirroring()
+                if !desktopMode && UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey) {
+                    isAwaitingStart = true
+                } else {
+                    startMirroring()
+                }
             }
         }
         .background(.ultraThinMaterial.opacity(isMirroring ? 0.01 : 1.0))
@@ -383,6 +392,11 @@ struct ScrcpyBaseMirrorView: View {
         if !desktopMode {
             dock.attach(to: window)
             dock.onSettled = { updateNavbarVisibility() }
+            dock.onHandleClick = { beginFromDock() }
+            if UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey), !hasDockedAtStart {
+                hasDockedAtStart = true
+                dock.dockInitially()
+            }
         }
         observeWindow(window)
         self.isWindowActive = window.isKeyWindow
@@ -458,6 +472,32 @@ struct ScrcpyBaseMirrorView: View {
         guard !isDesktopResizeEnabled else { return }
         guard width > 0 && height > 0 else { return }
         currentWindow?.contentAspectRatio = NSSize(width: CGFloat(width), height: CGFloat(height))
+    }
+
+    private func beginFromDock() {
+        guard isAwaitingStart else { return }
+        withAnimation(.easeInOut(duration: 0.25)) { isAwaitingStart = false }
+        startMirroring()
+    }
+
+    private var startPromptView: some View {
+        Button(action: beginFromDock) {
+            VStack(spacing: 16) {
+                Image(systemName: defaultIconName)
+                    .font(.system(size: 40))
+                    .foregroundColor(.accentColor)
+                Image(systemName: "play.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .padding(12)
+                    .background(Color.accentColor.opacity(0.18), in: Circle())
+                Text(L("mirror.startPrompt"))
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                    .foregroundColor(.primary.opacity(0.8))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func startMirroring() {

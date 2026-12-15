@@ -13,6 +13,7 @@ final class MirrorDockController: ObservableObject {
     @Published private(set) var dockedEdge: Edge?
     private(set) var isDragging = false
     var onSettled: (() -> Void)?
+    var onHandleClick: (() -> Void)?
     var isMoving: Bool { animationCount > 0 }
 
     static let hoverInteractionsKey = "mirrorDockHoverInteractions"
@@ -22,6 +23,9 @@ final class MirrorDockController: ObservableObject {
     static let alwaysOnTopKey = "mirrorAlwaysOnTop"
     static let allSpacesKey = "mirrorShowOnAllSpaces"
     static let pressureKey = "mirrorDockPressure"
+    static let startDockedKey = "mirrorStartDocked"
+    static let lastEdgeKey = "mirrorDockLastEdge"
+    static let lastYKey = "mirrorDockLastY"
     static let pressureRange: ClosedRange<Double> = 100...600
     static let defaultPressure: Double = 240
 
@@ -107,6 +111,17 @@ final class MirrorDockController: ObservableObject {
         }
         window.collectionBehavior = behavior
         window.childWindows?.forEach { $0.collectionBehavior = behavior }
+    }
+
+    func dockInitially() {
+        guard let window, dockedEdge == nil else { return }
+        let defaults = UserDefaults.standard
+        let saved = defaults.string(forKey: Self.lastEdgeKey).flatMap { $0 == "left" ? Edge.left : Edge.right } ?? .right
+        if let y = defaults.object(forKey: Self.lastYKey) as? Double {
+            window.setFrameOrigin(NSPoint(x: window.frame.origin.x, y: y))
+        }
+        dock(saved)
+        if dockedEdge == nil { dock(saved == .left ? .right : .left) }
     }
 
     func dragBegan(at location: NSPoint, time: TimeInterval) {
@@ -482,6 +497,8 @@ final class MirrorDockController: ObservableObject {
         window.makeFirstResponder(nil)
         homeEdge = edge
         dockedEdge = edge
+        UserDefaults.standard.set(edge == .left ? "left" : "right", forKey: Self.lastEdgeKey)
+        UserDefaults.standard.set(Double(window.frame.origin.y), forKey: Self.lastYKey)
         peek = .hidden
         pressure = 0
         reachedEdgeAt = nil
@@ -587,6 +604,7 @@ private struct DockHandleArea: NSViewRepresentable {
             NSApp.activate(ignoringOtherApps: true)
             window?.makeKeyAndOrderFront(nil)
             dock?.reveal()
+            dock?.onHandleClick?()
         }
     }
 }

@@ -35,6 +35,7 @@ struct MirroringSettingsView: View {
     @AppStorage(MirrorDockController.hoverHintKey) private var dockHoverHint = false
     @AppStorage(MirrorDockController.alwaysOnTopKey) private var mirrorAlwaysOnTop = false
     @AppStorage(MirrorDockController.allSpacesKey) private var mirrorOnAllSpaces = false
+    @AppStorage(MirrorDockController.startDockedKey) private var startDocked = false
     @AppStorage(LockedMirrorOverlay.disconnectAfterKey) private var disconnectAfterLocked = LockedMirrorOverlay.defaultDisconnectMinutes
     @AppStorage(MirrorDockController.pressureKey) private var dockPressure = MirrorDockController.defaultPressure
 
@@ -108,6 +109,16 @@ struct MirroringSettingsView: View {
                     icon: "square.on.square",
                     isOn: $mirrorOnAllSpaces
                 )
+            }
+            .padding()
+            .glassBoxIfAvailable(radius: 18)
+
+            VStack(spacing: 12) {
+                SettingsToggleView(
+                    name: L("settings.mirroring.startDocked"),
+                    icon: "dock.rectangle",
+                    isOn: $startDocked
+                )
 
                 SettingsToggleView(
                     name: L("settings.mirroring.hoverInteractions"),
@@ -126,6 +137,7 @@ struct MirroringSettingsView: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.segmented)
+                        .controlSize(.large)
                         .fixedSize()
                     }
 
