@@ -713,16 +713,12 @@ extension WebSocketServer {
     // MARK: - Outgoing Responses
 
     private func sendMacMediaControlResponse(action: String, success: Bool) {
-        let message = """
-        {
-            "type": "macMediaControlResponse",
-            "data": {
-                "action": "\(action)",
-                "success": \(success)
-            }
+        let payload: [String: Any] = ["type": "macMediaControlResponse", "data": ["action": action, "success": success]]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else {
+            print("[websocket] Failed to encode macMediaControlResponse")
+            return
         }
-        """
-        sendToFirstAvailable(message: message)
+        sendDataToFirstAvailable(data)
     }
 
     private func sendMacInfoResponse() {
