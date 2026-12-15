@@ -17,6 +17,7 @@ enum ScrcpySessionState {
 private nonisolated struct ScrcpyError: LocalizedError {
     let message: String
     var canRetry = true
+    var keepTrying = false
     var errorDescription: String? { message }
 }
 
@@ -195,12 +196,12 @@ final class ScrcpyServerManager {
             print("[ScrcpyServerManager] Session interrupted: \(failure.message)")
             disconnect(streamClient: streamClient)
 
-            guard failure.canRetry, retries < maxRetries else {
-                onState(.failed(failure.message))
+            guard failure.canRetry || failure.keepTrying, retries < maxRetries else {
+                onState(.failed("Couldn't connect to the device"))
                 return
             }
             retries += 1
-            try? await Task.sleep(for: .seconds(retries))
+            try? await Task.sleep(for: .seconds(failure.keepTrying ? 3 : retries))
         }
     }
 
@@ -300,13 +301,75 @@ final class ScrcpyServerManager {
             }
             let mapped = appState.selectedWiredSerial ?? (appState.device?.deviceId).flatMap { appState.deviceAdbSerials[$0] }
             if let device = devices.first(where: { $0.serial == mapped }) ?? devices.first {
+                await MainActor.run {
+                    appState.adbConnected = true
+                    appState.adbConnectionMode = .wired
+                }
                 return ScrcpyTarget(serial: device.serial)
             }
+            print("[ScrcpyServerManager] No USB device available, falling back to wireless ADB")
         }
-        if appState.adbConnected && !appState.adbConnectedIP.isEmpty {
-            return ScrcpyTarget(serial: "\(appState.adbConnectedIP):\(appState.adbPort)")
+        if let serial = await resolveWirelessSerial(appState: appState) {
+            await MainActor.run {
+                appState.adbConnected = true
+                appState.adbConnectionMode = .wireless
+            }
+            return ScrcpyTarget(serial: serial)
         }
-        throw ScrcpyError(message: "No ADB device detected. Please connect your device via USB or Wi-Fi.", canRetry: false)
+        throw ScrcpyError(message: "No ADB device detected.", keepTrying: true)
+    }
+
+    private func resolveWirelessSerial(appState: AppState) async -> String? {
+        guard let adbPath = ADBConnector.findExecutable(named: "adb", fallbackPaths: ADBConnector.possibleADBPaths) else { return nil }
+
+        let storedIP = appState.adbConnectedIP
+        let deviceIP = appState.device.flatMap { $0.isRegularConnection ? $0.ipAddress : nil } ?? ""
+        let ips = [storedIP, deviceIP].filter { !$0.isEmpty }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        guard !ips.isEmpty else { return nil }
+
+        var ports = (appState.device?.adbPorts ?? []).compactMap { UInt16($0) }
+        if !ports.contains(appState.adbPort) { ports.insert(appState.adbPort, at: 0) }
+
+        let listing = (try? await runADB(adbPath, ["devices"])) ?? ""
+        let online = Set(listing.split(separator: "\n").compactMap { line -> String? in
+            let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            return parts.count >= 2 && parts[1] == "device" ? String(parts[0]) : nil
+        })
+        if !storedIP.isEmpty, online.contains("\(storedIP):\(appState.adbPort)") {
+            return "\(storedIP):\(appState.adbPort)"
+        }
+
+        for ip in ips {
+            for port in ports {
+                let address = "\(ip):\(port)"
+                let output = (try? await runADB(adbPath, ["connect", address], timeout: 8)) ?? ""
+                if output.lowercased().contains("connected to") {
+                    await MainActor.run {
+                        appState.adbPort = port
+                        appState.adbConnectedIP = ip
+                    }
+                    return address
+                }
+            }
+        }
+
+        await MainActor.run {
+            if !appState.adbConnecting {
+                ADBConnector.connectToADB(ip: ips[0], killServer: false)
+            }
+        }
+        for _ in 0..<40 {
+            try? await Task.sleep(for: .milliseconds(500))
+            let connecting = await MainActor.run { appState.adbConnecting }
+            if !connecting { break }
+        }
+        let refreshed = (try? await runADB(adbPath, ["devices"])) ?? ""
+        let ip = appState.adbConnectedIP
+        let address = "\(ip):\(appState.adbPort)"
+        if !ip.isEmpty, refreshed.split(separator: "\n").contains(where: { $0.hasPrefix(address) && $0.contains("device") && !$0.contains("offline") }) {
+            return address
+        }
+        return nil
     }
 
     private func launchServer(_ adbPath: String, _ arguments: [String]) throws -> Process {
