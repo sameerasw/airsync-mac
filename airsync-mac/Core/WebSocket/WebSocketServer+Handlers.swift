@@ -8,6 +8,7 @@ import Swifter
 import CryptoKit
 import UserNotifications
 import CoreGraphics
+import AppKit
 
 extension WebSocketServer {
     
@@ -40,6 +41,8 @@ extension WebSocketServer {
             handleStatusUpdate(message)
         case .lockStatus:
             handleLockStatus(message)
+        case .mediaDragStart:
+            handleMediaDragStart(message)
         case .dismissalResponse:
             handleDismissalResponse(message)
         case .mediaControlResponse:
@@ -77,6 +80,19 @@ extension WebSocketServer {
     }
 
     // MARK: - Private Handlers
+
+    private func handleMediaDragStart(_ message: Message) {
+        guard let dict = message.data.value as? [String: Any],
+              let path = dict["path"] as? String, !path.isEmpty else { return }
+        let name = dict["name"] as? String ?? (path as NSString).lastPathComponent
+        let thumbnail = (dict["thumbnail"] as? String)
+            .flatMap { Data(base64Encoded: $0) }
+            .flatMap { NSImage(data: $0) }
+        let sizeFraction = (dict["sizeFraction"] as? NSNumber)?.doubleValue ?? 0
+        DispatchQueue.main.async {
+            MediaDragCoordinator.shared.announce(path: path, name: name, thumbnail: thumbnail, sizeFraction: CGFloat(sizeFraction))
+        }
+    }
 
     private func handleLockStatus(_ message: Message) {
         guard let dict = message.data.value as? [String: Any],

@@ -115,6 +115,23 @@ final class ScrcpyServerManager {
         }
     }
 
+    func pullFile(_ remotePath: String, to destination: URL) async -> URL? {
+        guard let device = activeDevice else { return nil }
+        do {
+            try await runADB(device.adbPath, ["-s", device.serial, "pull", remotePath, destination.path], timeout: 300)
+            return FileManager.default.fileExists(atPath: destination.path) ? destination : nil
+        } catch {
+            return nil
+        }
+    }
+
+    func launchMediaGrid() {
+        guard let device = activeDevice else { return }
+        Task {
+            _ = try? await runADB(device.adbPath, ["-s", device.serial, "shell", "am start -n com.sameerasw.airsync/.presentation.ui.activities.MirrorMediaGridActivity"])
+        }
+    }
+
     func importFiles(_ urls: [URL], streamClient: ScrcpyStreamClient) {
         guard let device = activeDevice else { return }
         Task {

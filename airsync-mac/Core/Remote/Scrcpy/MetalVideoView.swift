@@ -35,6 +35,7 @@ struct MetalVideoView: NSViewRepresentable {
         var streamClient: ScrcpyStreamClient?
         
         private var isPinching = false
+        private var isDragHandedOff = false
         private var heldKeys: [UInt8] = []
         private var keyObserver: NSObjectProtocol?
 
@@ -69,14 +70,26 @@ struct MetalVideoView: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             window?.makeFirstResponder(self)
+            isDragHandedOff = false
             isPinching = event.modifierFlags.contains(.option)
             sendTouchEvent(action: 0, event: event)
         }
         override func mouseUp(with event: NSEvent) {
-            sendTouchEvent(action: 1, event: event)
+            if !isDragHandedOff { sendTouchEvent(action: 1, event: event) }
+            isDragHandedOff = false
             isPinching = false
+            MediaDragCoordinator.shared.clear()
         }
-        override func mouseDragged(with event: NSEvent) { sendTouchEvent(action: 2, event: event) }
+        override func mouseDragged(with event: NSEvent) {
+            guard !isDragHandedOff else { return }
+            let point = convert(event.locationInWindow, from: nil)
+            if !bounds.contains(point), MediaDragCoordinator.shared.beginDrag(from: self, event: event) {
+                sendTouchEvent(action: 1, event: event)
+                isDragHandedOff = true
+                return
+            }
+            sendTouchEvent(action: 2, event: event)
+        }
 
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             guard event.type == .keyDown,

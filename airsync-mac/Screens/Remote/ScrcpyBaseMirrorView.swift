@@ -8,6 +8,7 @@
 import SwiftUI
 import AppKit
 import MetalKit
+import UniformTypeIdentifiers
 
 struct ScrcpyBaseMirrorView: View {
     let desktopMode: Bool
@@ -157,18 +158,9 @@ struct ScrcpyBaseMirrorView: View {
                 }
 
                 mainMirrorContent
-                    .dropDestination(for: URL.self) { urls, _ in
-                        let files = urls.filter(\.isFileURL)
-                        guard isMirroring, !files.isEmpty else { return false }
-                        ScrcpyServerManager.shared.importFiles(files, streamClient: streamClient)
-                        return true
-                    } isTargeted: { isDropTargeted = $0 }
-                    .dropDestination(for: String.self) { items, _ in
-                        let text = items.filter { URL(string: $0)?.isFileURL != true }.joined(separator: "\n")
-                        guard isMirroring, !text.isEmpty else { return false }
-                        ScrcpyControlClient.shared.setClipboard(text, paste: true)
-                        return true
-                    } isTargeted: { isDropTargeted = $0 }
+                    .onDrop(of: [.fileURL, .plainText], isTargeted: $isDropTargeted) { providers in
+                        handleDrop(providers)
+                    }
                     .overlay {
                         if isDropTargeted && isMirroring { dropHighlight }
                     }
@@ -330,6 +322,17 @@ struct ScrcpyBaseMirrorView: View {
 
             HStack {
                 Spacer()
+                Button {
+                    ScrcpyServerManager.shared.launchMediaGrid()
+                } label: {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.primary.opacity(0.7))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L("mirror.recentMedia"))
                 ScreenshotDragButton()
                 .padding(.trailing, 10)
             }
@@ -480,6 +483,39 @@ struct ScrcpyBaseMirrorView: View {
         currentWindow?.contentAspectRatio = NSSize(width: CGFloat(width), height: CGFloat(height))
     }
 
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard isMirroring else { return false }
+
+        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        if !fileProviders.isEmpty {
+            let group = DispatchGroup()
+            let collected = NSMutableArray()
+            for provider in fileProviders {
+                group.enter()
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    if let url, url.isFileURL { synchronized(collected) { collected.add(url) } }
+                    group.leave()
+                }
+            }
+            group.notify(queue: .main) {
+                let urls = collected.compactMap { $0 as? URL }
+                guard !urls.isEmpty else { return }
+                ScrcpyServerManager.shared.importFiles(urls, streamClient: streamClient)
+            }
+            return true
+        }
+
+        let textProviders = providers.filter { $0.canLoadObject(ofClass: NSString.self) }
+        guard !textProviders.isEmpty else { return false }
+        for provider in textProviders {
+            _ = provider.loadObject(ofClass: NSString.self) { text, _ in
+                guard let text = text as? String, !text.isEmpty else { return }
+                DispatchQueue.main.async { AppState.shared.sendClipboardToAndroid(text: text) }
+            }
+        }
+        return true
+    }
+
     private func beginFromDock() {
         guard isAwaitingStart else { return }
         withAnimation(.easeInOut(duration: 0.25)) { isAwaitingStart = false }
@@ -569,4 +605,10 @@ struct ScrcpyBaseMirrorView: View {
             sideController.hide()
         }
     }
+}
+
+private func synchronized<T>(_ lock: AnyObject, _ body: () -> T) -> T {
+    objc_sync_enter(lock)
+    defer { objc_sync_exit(lock) }
+    return body()
 }
