@@ -175,26 +175,4 @@ extension WebSocketServer {
             }
         }
     }
-
-    // MARK: - Utils
-
-    func mimeType(for url: URL) -> String? {
-        let ext = url.pathExtension
-        if ext.isEmpty { return nil }
-
-        if #available(macOS 11.0, *) {
-            if let ut = UTType(filenameExtension: ext) {
-                return ut.preferredMIMEType
-            }
-        } else {
-#if canImport(MobileCoreServices)
-            if let uti = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, ext as CFString, nil)?.takeRetainedValue() {
-                if let mime = UTTypeCopyPreferredTagWithClass(uti, kUTTagClassMIMEType)?.takeRetainedValue() as String? {
-                    return mime
-                }
-            }
-#endif
-        }
-        return nil
-    }
 }

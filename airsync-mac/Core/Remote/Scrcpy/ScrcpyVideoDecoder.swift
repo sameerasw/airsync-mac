@@ -9,237 +9,217 @@ import Foundation
 import VideoToolbox
 import CoreMedia
 
-class ScrcpyVideoDecoder: NSObject {
-    static let shared = ScrcpyVideoDecoder()
-    
-    private var formatDescription: CMVideoFormatDescription?
-    private var decompressionSession: VTDecompressionSession?
-    
-    // Callback for decoded frames
-    var onDecodedFrame: ((CVPixelBuffer) -> Void)?
-    
-    func decodePacket(data: Data, isConfig: Bool, pts: UInt64) {
-        // Detect VPS (32), SPS (33), or PPS (34) in H.265 Annex-B
-        // Start codes are 00 00 00 01
-        if data.count > 4 {
-            let naluType = (data[4] & 0x7E) >> 1
-            if naluType == 32 || naluType == 33 || naluType == 34 {
-                setupDecoder(with: data)
-                return
-            }
-        }
-        
-        if isConfig {
-            setupDecoder(with: data)
-            return
-        }
-        
-        guard let session = decompressionSession else { return }
-        
-        // Android is Annex-B (00 00 00 01), VideoToolbox is AVCC (length-prefixed)
-        let avccData = annexBToAVCC(data)
-        
-        var blockBuffer: CMBlockBuffer?
-        let status = avccData.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> OSStatus in
-            return CMBlockBufferCreateWithMemoryBlock(
-                allocator: kCFAllocatorDefault,
-                memoryBlock: UnsafeMutableRawPointer(mutating: bytes.baseAddress),
-                blockLength: avccData.count,
-                blockAllocator: kCFAllocatorNull,
-                customBlockSource: nil,
-                offsetToData: 0,
-                dataLength: avccData.count,
-                flags: 0,
-                blockBufferOut: &blockBuffer
-            )
-        }
-        
-        guard status == noErr, let buffer = blockBuffer else { return }
-        
-        var sampleBuffer: CMSampleBuffer?
-        let sampleSize = [avccData.count]
-        
-        CMSampleBufferCreateReady(
-            allocator: kCFAllocatorDefault,
-            dataBuffer: buffer,
-            formatDescription: formatDescription,
-            sampleCount: 1,
-            sampleTimingEntryCount: 0,
-            sampleTimingArray: nil,
-            sampleSizeEntryCount: 1,
-            sampleSizeArray: sampleSize,
-            sampleBufferOut: &sampleBuffer
-        )
-        
-        guard let sample = sampleBuffer else { return }
-        
-        var flagsOut: VTDecodeInfoFlags = []
-        VTDecompressionSessionDecodeFrame(
-            session,
-            sampleBuffer: sample,
-            flags: [._EnableAsynchronousDecompression],
-            frameRefcon: nil,
-            infoFlagsOut: &flagsOut
-        )
+nonisolated final class ScrcpyFrameHub: @unchecked Sendable {
+    private let lock = NSLock()
+    private var buffer: CVPixelBuffer?
+    private var observer: (owner: ObjectIdentifier, notify: @Sendable () -> Void)?
+
+    var latest: CVPixelBuffer? {
+        lock.withLock { buffer }
     }
-    
-    private func setupDecoder(with configData: Data) {
-        // H.265 Configuration Data contains VPS, SPS, PPS
-        // We need to parse these to create the format description
-        // In Annex-B, they are separated by 00 00 00 01
-        
-        let naluStart = Data([0x00, 0x00, 0x00, 0x01])
-        var nalus: [Data] = []
-        
-        var currentIdx = 0
-        while currentIdx < configData.count {
-            // Find next start code
-            if let range = configData.range(of: naluStart, options: [], in: currentIdx..<configData.count) {
-                let segmentEnd = range.lowerBound
-                if segmentEnd > currentIdx {
-                    nalus.append(configData.subdata(in: currentIdx..<segmentEnd))
-                }
-                currentIdx = range.upperBound
-            } else {
-                nalus.append(configData.subdata(in: currentIdx..<configData.count))
-                break
-            }
+
+    func push(_ newBuffer: CVPixelBuffer) {
+        let notify = lock.withLock {
+            buffer = newBuffer
+            return observer?.notify
         }
-        
-        let validNalus = nalus.filter { !$0.isEmpty }
-        
-        // We must ensure the pointers stay valid during the call
-        var parameterSetPointers: [UnsafePointer<UInt8>] = []
-        var parameterSetSizes: [Int] = []
-        
-        let parameterSets = validNalus.map { [UInt8]($0) }
-        for i in 0..<parameterSets.count {
-            parameterSets[i].withUnsafeBufferPointer { buffer in
-                if let baseAddress = buffer.baseAddress {
-                    parameterSetPointers.append(baseAddress)
-                    parameterSetSizes.append(buffer.count)
-                }
-            }
-        }
-        
-        
-        let status = validNalus.withUnsafeParameterSets { pointers, sizes, count in
-            return CMVideoFormatDescriptionCreateFromHEVCParameterSets(
-                allocator: kCFAllocatorDefault,
-                parameterSetCount: count,
-                parameterSetPointers: pointers,
-                parameterSetSizes: sizes,
-                nalUnitHeaderLength: 4,
-                extensions: nil,
-                formatDescriptionOut: &formatDescription
-            )
-        }
-        
-        guard status == noErr, let desc = formatDescription else {
-            print("[ScrcpyVideoDecoder] Failed to create format description: \(status)")
-            return
-        }
-        
-        createSession(with: desc)
+        notify?()
     }
-    
-    private func createSession(with desc: CMVideoFormatDescription) {
-        let destinationImageBufferAttributes: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            kCVPixelBufferMetalCompatibilityKey as String: true
-        ]
-        
-        var outputCallback = VTDecompressionOutputCallbackRecord(
-            decompressionOutputCallback: { (decompressionOutputRefCon, sourceFrameRefCon, status, infoFlags, imageBuffer, presentationTimeStamp, presentationDuration) in
-                guard status == noErr, let buffer = imageBuffer else { return }
-                let decoder = Unmanaged<ScrcpyVideoDecoder>.fromOpaque(decompressionOutputRefCon!).takeUnretainedValue()
-                decoder.onDecodedFrame?(buffer)
-            },
-            decompressionOutputRefCon: Unmanaged.passUnretained(self).toOpaque()
-        )
-        
-        let status = VTDecompressionSessionCreate(
-            allocator: kCFAllocatorDefault,
-            formatDescription: desc,
-            decoderSpecification: nil,
-            imageBufferAttributes: destinationImageBufferAttributes as CFDictionary,
-            outputCallback: &outputCallback,
-            decompressionSessionOut: &decompressionSession
-        )
-        
-        if status != noErr {
-            print("[ScrcpyVideoDecoder] Failed to create decompression session: \(status)")
-        } else {
-            print("[ScrcpyVideoDecoder] Decompression session created")
-        }
+
+    func clear() {
+        lock.withLock { buffer = nil }
     }
-    
-    private func annexBToAVCC(_ data: Data) -> Data {
-        
-        var result = Data()
-        var i = 0
-        while i < data.count {
-            if i + 4 <= data.count && data[i] == 0 && data[i+1] == 0 && data[i+2] == 0 && data[i+3] == 1 {
-                let start = i + 4
-                var end = data.count
-                
-                // Search for next start code
-                if let nextRange = data.range(of: Data([0x00, 0x00, 0x00, 0x01]), options: [], in: start..<data.count) {
-                    end = nextRange.lowerBound
-                }
-                
-                let length = UInt32(end - start).bigEndian
-                withUnsafeBytes(of: length) { result.append(contentsOf: $0) }
-                result.append(data.subdata(in: start..<end))
-                i = end
-            } else if i + 3 <= data.count && data[i] == 0 && data[i+1] == 0 && data[i+2] == 1 {
-                // 3-byte start code
-                let start = i + 3
-                var end = data.count
-                if let nextRange = data.range(of: Data([0x00, 0x00, 0x00, 0x01]), options: [], in: start..<data.count) {
-                    end = nextRange.lowerBound
-                }
-                let length = UInt32(end - start).bigEndian
-                withUnsafeBytes(of: length) { result.append(contentsOf: $0) }
-                result.append(data.subdata(in: start..<end))
-                i = end
-            } else {
-                if result.isEmpty {
-                   let length = UInt32(data.count).bigEndian
-                   withUnsafeBytes(of: length) { result.append(contentsOf: $0) }
-                   result.append(data)
-                   break
-                }
-                i += 1
-            }
+
+    func observe(_ owner: AnyObject, notify: @escaping @Sendable () -> Void) {
+        let id = ObjectIdentifier(owner)
+        lock.withLock { observer = (id, notify) }
+        notify()
+    }
+
+    func removeObserver(_ owner: AnyObject) {
+        let id = ObjectIdentifier(owner)
+        lock.withLock {
+            if observer?.owner == id { observer = nil }
         }
-        return result
     }
 }
 
-extension Array where Element == Data {
-    func withUnsafeParameterSets<T>(_ body: (UnsafePointer<UnsafePointer<UInt8>>, UnsafePointer<Int>, Int) -> T) -> T {
-        let parameterSets = self.map { [UInt8]($0) }
-        var pointers = [UnsafePointer<UInt8>]()
-        var sizes = [Int]()
-        
-        return recursivelyGetPointers(index: 0, currentPointers: &pointers, currentSizes: &sizes, parameterSets: parameterSets, body: body)
+nonisolated final class ScrcpyVideoDecoder: @unchecked Sendable {
+    private let onFrame: @Sendable (CVPixelBuffer) -> Void
+    private let onKeyframeNeeded: @Sendable () -> Void
+
+    private var formatDescription: CMVideoFormatDescription?
+    private var session: VTDecompressionSession?
+    private var lastKeyframeRequest = DispatchTime(uptimeNanoseconds: 0)
+    private let failureLock = NSLock()
+    private var hasFailed = false
+
+    init(onFrame: @escaping @Sendable (CVPixelBuffer) -> Void, onKeyframeNeeded: @escaping @Sendable () -> Void) {
+        self.onFrame = onFrame
+        self.onKeyframeNeeded = onKeyframeNeeded
     }
-    
-    private func recursivelyGetPointers<T>(index: Int, currentPointers: inout [UnsafePointer<UInt8>], currentSizes: inout [Int], parameterSets: [[UInt8]], body: (UnsafePointer<UnsafePointer<UInt8>>, UnsafePointer<Int>, Int) -> T) -> T {
-        if index == parameterSets.count {
-            return body(currentPointers, currentSizes, parameterSets.count)
+
+    deinit {
+        invalidate()
+    }
+
+    func invalidate() {
+        if let session {
+            VTDecompressionSessionInvalidate(session)
         }
-        
-        return parameterSets[index].withUnsafeBufferPointer { buffer in
-            if let baseAddress = buffer.baseAddress {
-                currentPointers.append(baseAddress)
-                currentSizes.append(buffer.count)
+        session = nil
+    }
+
+    func decode(_ data: Data, isConfig: Bool) {
+        if isConfig {
+            configure(with: data)
+            return
+        }
+
+        if failureLock.withLock({ let failed = hasFailed; hasFailed = false; return failed }) {
+            recover()
+        }
+        if session == nil { createSession() }
+        guard let session, let sample = makeSampleBuffer(from: data) else { return }
+
+        let status = VTDecompressionSessionDecodeFrame(
+            session,
+            sampleBuffer: sample,
+            flags: [._EnableAsynchronousDecompression],
+            infoFlagsOut: nil
+        ) { [weak self] status, _, imageBuffer, _, _ in
+            guard let self else { return }
+            if status == noErr, let imageBuffer {
+                self.onFrame(imageBuffer)
+            } else if status != noErr {
+                self.failureLock.withLock { self.hasFailed = true }
             }
-            let result = recursivelyGetPointers(index: index + 1, currentPointers: &currentPointers, currentSizes: &currentSizes, parameterSets: parameterSets, body: body)
-            if !currentPointers.isEmpty { currentPointers.removeLast() }
-            if !currentSizes.isEmpty { currentSizes.removeLast() }
-            return result
         }
+
+        if status != noErr { recover() }
+    }
+
+    private func recover() {
+        invalidate()
+        guard DispatchTime.now() > lastKeyframeRequest + 1 else { return }
+        lastKeyframeRequest = .now()
+        onKeyframeNeeded()
+    }
+
+    static func nalUnits(in bytes: UnsafeBufferPointer<UInt8>) -> [Range<Int>] {
+        var units: [Range<Int>] = []
+        var start: Int?
+        var index = 0
+        while index + 2 < bytes.count {
+            if bytes[index + 2] > 1 {
+                index += 3
+            } else if bytes[index] == 0 && bytes[index + 1] == 0 && bytes[index + 2] == 1 {
+                if let start {
+                    let end = index > start && bytes[index - 1] == 0 ? index - 1 : index
+                    units.append(start..<end)
+                }
+                index += 3
+                start = index
+            } else {
+                index += 1
+            }
+        }
+        if let start, start < bytes.count {
+            units.append(start..<bytes.count)
+        }
+        return units
+    }
+
+    private func configure(with data: Data) {
+        let parameterSets = data.withUnsafeBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            return Self.nalUnits(in: bytes).filter { !$0.isEmpty }.map { [UInt8](bytes[$0]) }
+        }
+        guard !parameterSets.isEmpty else { return }
+
+        let storage = parameterSets.map { set in
+            let pointer = UnsafeMutablePointer<UInt8>.allocate(capacity: set.count)
+            pointer.initialize(from: set, count: set.count)
+            return pointer
+        }
+        defer { storage.forEach { $0.deallocate() } }
+
+        var description: CMFormatDescription?
+        let status = CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+            allocator: kCFAllocatorDefault,
+            parameterSetCount: parameterSets.count,
+            parameterSetPointers: storage.map { UnsafePointer($0) },
+            parameterSetSizes: parameterSets.map(\.count),
+            nalUnitHeaderLength: 4,
+            extensions: nil,
+            formatDescriptionOut: &description
+        )
+        guard status == noErr, let description else {
+            print("[ScrcpyVideoDecoder] Failed to create format description: \(status)")
+            return
+        }
+
+        if let formatDescription, session != nil, CMFormatDescriptionEqual(formatDescription, otherFormatDescription: description) {
+            return
+        }
+        invalidate()
+        formatDescription = description
+        createSession()
+    }
+
+    private func createSession() {
+        guard let formatDescription else { return }
+        let attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferMetalCompatibilityKey as String: true
+        ]
+        let status = VTDecompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            formatDescription: formatDescription,
+            decoderSpecification: nil,
+            imageBufferAttributes: attributes as CFDictionary,
+            outputCallback: nil,
+            decompressionSessionOut: &session
+        )
+        guard status == noErr, let session else {
+            print("[ScrcpyVideoDecoder] Failed to create decompression session: \(status)")
+            return
+        }
+        VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+    }
+
+    private func makeSampleBuffer(from data: Data) -> CMSampleBuffer? {
+        var block: CMBlockBuffer?
+        var length = 0
+
+        data.withUnsafeBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            let units = Self.nalUnits(in: bytes).filter { !$0.isEmpty }
+            length = units.reduce(0) { $0 + 4 + $1.count }
+            guard length > 0, let source = bytes.baseAddress else { return }
+
+            guard CMBlockBufferCreateWithMemoryBlock(
+                allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: length,
+                blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+                dataLength: length, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block
+            ) == noErr, let block else { return }
+
+            var offset = 0
+            for unit in units {
+                var size = UInt32(unit.count).bigEndian
+                CMBlockBufferReplaceDataBytes(with: &size, blockBuffer: block, offsetIntoDestination: offset, dataLength: 4)
+                CMBlockBufferReplaceDataBytes(with: source + unit.lowerBound, blockBuffer: block, offsetIntoDestination: offset + 4, dataLength: unit.count)
+                offset += 4 + unit.count
+            }
+        }
+
+        guard let block else { return nil }
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReady(
+            allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: formatDescription,
+            sampleCount: 1, sampleTimingEntryCount: 0, sampleTimingArray: nil,
+            sampleSizeEntryCount: 1, sampleSizeArray: [length], sampleBufferOut: &sample
+        )
+        return sample
     }
 }

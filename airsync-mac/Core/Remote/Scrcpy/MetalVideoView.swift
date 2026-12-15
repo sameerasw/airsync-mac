@@ -7,6 +7,7 @@
 
 import SwiftUI
 import MetalKit
+import CoreVideo
 
 struct MetalVideoView: NSViewRepresentable {
     @ObservedObject var streamClient: ScrcpyStreamClient
@@ -14,14 +15,18 @@ struct MetalVideoView: NSViewRepresentable {
     func makeNSView(context: Context) -> MTKView {
         let mtkView = ScrcpyMTKView()
         mtkView.device = MTLCreateSystemDefaultDevice()
-        mtkView.delegate = context.coordinator
-        mtkView.framebufferOnly = false
+        mtkView.framebufferOnly = true
+        mtkView.isPaused = true
+        mtkView.enableSetNeedsDisplay = false
         mtkView.colorPixelFormat = .bgra8Unorm
         
         // Pass stream client to view for coordinate mapping
         mtkView.streamClient = streamClient
         
-        context.coordinator.setupMetal(device: mtkView.device!)
+        if let device = mtkView.device {
+            context.coordinator.setupMetal(device: device)
+        }
+        context.coordinator.attach(to: mtkView, frames: streamClient.frames)
         
         return mtkView
     }
@@ -29,62 +34,209 @@ struct MetalVideoView: NSViewRepresentable {
     class ScrcpyMTKView: MTKView {
         var streamClient: ScrcpyStreamClient?
         
+        private var isPinching = false
+        private var isDragHandedOff = false
+        private var heldKeys: [UInt8] = []
+        private var keyObserver: NSObjectProtocol?
+
+        private var usesDirectKeyboard: Bool { UserDefaults.standard.directKeyInput }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let keyObserver {
+                NotificationCenter.default.removeObserver(keyObserver)
+                self.keyObserver = nil
+            }
+            guard let window else { return }
+            keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.releaseKeys() }
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.window?.makeFirstResponder(self)
+            }
+        }
+
+        override func resignFirstResponder() -> Bool {
+            releaseKeys()
+            return super.resignFirstResponder()
+        }
+
+        private func releaseKeys() {
+            guard usesDirectKeyboard else { return }
+            heldKeys = []
+            ScrcpyControlClient.shared.sendKeyboardReport(modifiers: 0, keys: [])
+        }
+
         override func mouseDown(with event: NSEvent) {
             window?.makeFirstResponder(self)
+            isDragHandedOff = false
+            isPinching = event.modifierFlags.contains(.option)
             sendTouchEvent(action: 0, event: event)
         }
-        override func mouseUp(with event: NSEvent) { sendTouchEvent(action: 1, event: event) }
-        override func mouseDragged(with event: NSEvent) { sendTouchEvent(action: 2, event: event) }
-        
+        override func mouseUp(with event: NSEvent) {
+            if !isDragHandedOff { sendTouchEvent(action: 1, event: event) }
+            isDragHandedOff = false
+            isPinching = false
+            MediaDragCoordinator.shared.clear()
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard !isDragHandedOff else { return }
+            let point = convert(event.locationInWindow, from: nil)
+            if !bounds.contains(point), MediaDragCoordinator.shared.beginDrag(from: self, event: event) {
+                sendTouchEvent(action: 1, event: event)
+                isDragHandedOff = true
+                return
+            }
+            sendTouchEvent(action: 2, event: event)
+        }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard event.type == .keyDown,
+                  window?.firstResponder === self,
+                  event.modifierFlags.contains(.command),
+                  !event.modifierFlags.contains(.control),
+                  !Self.macShortcutKeys.contains(event.keyCode) else {
+                return super.performKeyEquivalent(with: event)
+            }
+            if !runShortcut(event) { tapCombination(event) }
+            return true
+        }
+
+        private static let macShortcutKeys: Set<UInt16> = [12, 13, 46, 43, 48, 49, 50, 11]
+
+        private func runShortcut(_ event: NSEvent) -> Bool {
+            let shift = event.modifierFlags.contains(.shift)
+            let control = ScrcpyControlClient.shared
+
+            switch event.keyCode {
+            case 31: ScrcpyServerManager.shared.setScreenOff(!shift)
+            case 4: control.tapKey(3)
+            case 51: control.tapKey(4)
+            case 1: control.tapKey(187)
+            case 35: control.tapKey(26)
+            case 126: control.tapKey(24)
+            case 125: control.tapKey(25)
+            case 15: control.rotateDevice()
+            case 45: shift ? control.collapsePanels() : control.expandNotifications()
+            case 9:
+                guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return false }
+                control.setClipboard(text, paste: true)
+            default:
+                return false
+            }
+            return true
+        }
+
+        private func tapCombination(_ event: NSEvent) {
+            let swap = UserDefaults.standard.swapCmdAndCtrl
+            if usesDirectKeyboard {
+                guard let usage = hidUsage(for: event.keyCode) else { return }
+                let held = modifierBits(event.modifierFlags)
+                ScrcpyControlClient.shared.sendKeyboardReport(modifiers: held | (swap ? 0x01 : 0x08), keys: heldKeys + [usage])
+                ScrcpyControlClient.shared.sendKeyboardReport(modifiers: held, keys: heldKeys)
+            } else if let keycode = androidKeycode(for: event.keyCode) {
+                let meta = metaState(event.modifierFlags)
+                ScrcpyControlClient.shared.sendKeyEvent(action: 0, keycode: keycode, metaState: meta)
+                ScrcpyControlClient.shared.sendKeyEvent(action: 1, keycode: keycode, metaState: meta)
+            }
+        }
+
+        private func modifierBits(_ flags: NSEvent.ModifierFlags) -> UInt8 {
+            var bits: UInt8 = 0
+            if flags.contains(.control) { bits |= UserDefaults.standard.swapCmdAndCtrl ? 0x08 : 0x01 }
+            if flags.contains(.shift) { bits |= 0x02 }
+            if flags.contains(.option) { bits |= 0x04 }
+            return bits
+        }
+
+        private func metaState(_ flags: NSEvent.ModifierFlags) -> UInt32 {
+            let swap = UserDefaults.standard.swapCmdAndCtrl
+            var state: UInt32 = 0
+            if flags.contains(.shift) { state |= 0x01 }
+            if flags.contains(.option) { state |= 0x02 }
+            if flags.contains(.capsLock) { state |= 0x100000 }
+            if flags.contains(.control) { state |= swap ? 0x10000 : 0x1000 }
+            if flags.contains(.command) { state |= swap ? 0x1000 : 0x10000 }
+            return state
+        }
+
+        override func flagsChanged(with event: NSEvent) {
+            guard usesDirectKeyboard else {
+                super.flagsChanged(with: event)
+                return
+            }
+            var keys = heldKeys
+            if event.keyCode == 57 { keys.append(0x39) }
+            ScrcpyControlClient.shared.sendKeyboardReport(modifiers: modifierBits(event.modifierFlags), keys: keys)
+            if event.keyCode == 57 {
+                ScrcpyControlClient.shared.sendKeyboardReport(modifiers: modifierBits(event.modifierFlags), keys: heldKeys)
+            }
+        }
+
         // Keyboard event handling
         override func keyDown(with event: NSEvent) {
-            if let keycode = androidKeycode(for: event.keyCode) {
-                var metaState: UInt32 = 0
-                let flags = event.modifierFlags
-                let swap = UserDefaults.standard.swapCmdAndCtrl
-                
-                if flags.contains(.shift) { metaState |= 0x01 }
-                if flags.contains(.option) { metaState |= 0x02 }
-                if flags.contains(.capsLock) { metaState |= 0x100000 }
-                
-                if swap {
-                    if flags.contains(.control) { metaState |= 0x10000 } // Control -> Meta
-                    if flags.contains(.command) { metaState |= 0x1000 }  // Command -> Control
-                } else {
-                    if flags.contains(.control) { metaState |= 0x1000 }
-                    if flags.contains(.command) { metaState |= 0x10000 }
-                }
-                
-                ScrcpyControlClient.shared.sendKeyEvent(action: 0, keycode: keycode, metaState: metaState)
+            if usesDirectKeyboard, let usage = hidUsage(for: event.keyCode) {
+                guard !event.isARepeat else { return }
+                heldKeys.append(usage)
+                ScrcpyControlClient.shared.sendKeyboardReport(modifiers: modifierBits(event.modifierFlags), keys: heldKeys)
+            } else if let keycode = androidKeycode(for: event.keyCode) {
+                ScrcpyControlClient.shared.sendKeyEvent(action: 0, keycode: keycode, metaState: metaState(event.modifierFlags))
             } else {
                 super.keyDown(with: event)
             }
         }
-        
+
         override func keyUp(with event: NSEvent) {
-            if let keycode = androidKeycode(for: event.keyCode) {
-                var metaState: UInt32 = 0
-                let flags = event.modifierFlags
-                let swap = UserDefaults.standard.swapCmdAndCtrl
-                
-                if flags.contains(.shift) { metaState |= 0x01 }
-                if flags.contains(.option) { metaState |= 0x02 }
-                if flags.contains(.capsLock) { metaState |= 0x100000 }
-                
-                if swap {
-                    if flags.contains(.control) { metaState |= 0x10000 } // Control -> Meta
-                    if flags.contains(.command) { metaState |= 0x1000 }  // Command -> Control
-                } else {
-                    if flags.contains(.control) { metaState |= 0x1000 }
-                    if flags.contains(.command) { metaState |= 0x10000 }
-                }
-                
-                ScrcpyControlClient.shared.sendKeyEvent(action: 1, keycode: keycode, metaState: metaState)
+            if usesDirectKeyboard, let usage = hidUsage(for: event.keyCode) {
+                heldKeys.removeAll { $0 == usage }
+                ScrcpyControlClient.shared.sendKeyboardReport(modifiers: modifierBits(event.modifierFlags), keys: heldKeys)
+            } else if let keycode = androidKeycode(for: event.keyCode) {
+                ScrcpyControlClient.shared.sendKeyEvent(action: 1, keycode: keycode, metaState: metaState(event.modifierFlags))
             } else {
                 super.keyUp(with: event)
             }
         }
-        
+
+        private func hidUsage(for macKeycode: UInt16) -> UInt8? {
+            switch macKeycode {
+            case 36: return 0x28
+            case 53: return 0x29
+            case 51: return 0x2A
+            case 48: return 0x2B
+            case 49: return 0x2C
+            case 117: return 0x4C
+            case 115: return 0x4A
+            case 119: return 0x4D
+            case 116: return 0x4B
+            case 121: return 0x4E
+            case 124: return 0x4F
+            case 123: return 0x50
+            case 125: return 0x51
+            case 126: return 0x52
+            case 10: return 0x64
+            default: break
+            }
+            guard let keycode = androidKeycode(for: macKeycode) else { return nil }
+            switch keycode {
+            case 29...54: return UInt8(keycode - 29 + 0x04)
+            case 8...16: return UInt8(keycode - 8 + 0x1E)
+            case 7: return 0x27
+            case 69: return 0x2D
+            case 81: return 0x2E
+            case 71: return 0x2F
+            case 72: return 0x30
+            case 73: return 0x31
+            case 74: return 0x33
+            case 75: return 0x34
+            case 68: return 0x35
+            case 55: return 0x36
+            case 56: return 0x37
+            case 76: return 0x38
+            default: return nil
+            }
+        }
+
         private func androidKeycode(for macKeycode: UInt16) -> UInt32? {
             let swap = UserDefaults.standard.swapCmdAndCtrl
             switch macKeycode {
@@ -208,8 +360,8 @@ struct MetalVideoView: NSViewRepresentable {
             let point = convert(event.locationInWindow, from: nil)
             
             // Coordinate mapping: NSView (flipped Y) to Android (0,0 is top-left)
-            let x = Int32(max(0, min(1.0, point.x / frame.width)) * Double(client.videoWidth))
-            let y = Int32(max(0, min(1.0, 1.0 - (point.y / frame.height))) * Double(client.videoHeight))
+            let x = Int32(max(0, min(1.0, point.x / bounds.width)) * Double(client.videoWidth))
+            let y = Int32(max(0, min(1.0, 1.0 - (point.y / bounds.height))) * Double(client.videoHeight))
             
             // For scrcpy scroll events, positive scrolls left/up, negative scrolls right/down.
             // On macOS:
@@ -235,142 +387,149 @@ struct MetalVideoView: NSViewRepresentable {
             let point = convert(event.locationInWindow, from: nil)
             
             // Coordinate mapping: NSView (flipped Y) to Android (0,0 is top-left)
-            let x = UInt32(max(0, min(1.0, point.x / frame.width)) * Double(client.videoWidth))
-            let y = UInt32(max(0, min(1.0, 1.0 - (point.y / frame.height))) * Double(client.videoHeight))
+            let x = UInt32(max(0, min(1.0, point.x / bounds.width)) * Double(client.videoWidth))
+            let y = UInt32(max(0, min(1.0, 1.0 - (point.y / bounds.height))) * Double(client.videoHeight))
             
-            ScrcpyControlClient.shared.sendTouchEvent(
-                action: action,
-                x: x, y: y,
-                width: UInt16(client.videoWidth),
-                height: UInt16(client.videoHeight)
-            )
+            let width = UInt16(client.videoWidth)
+            let height = UInt16(client.videoHeight)
+            guard isPinching else {
+                ScrcpyControlClient.shared.sendTouchEvent(action: action, x: x, y: y, width: width, height: height)
+                return
+            }
+
+            let mirroredX = client.videoWidth - min(x, client.videoWidth)
+            let mirroredY = client.videoHeight - min(y, client.videoHeight)
+            ScrcpyControlClient.shared.sendTouchEvent(action: action, x: x, y: y, width: width, height: height, pointerId: ScrcpyControlClient.firstFinger)
+            ScrcpyControlClient.shared.sendTouchEvent(action: action, x: mirroredX, y: mirroredY, width: width, height: height, pointerId: ScrcpyControlClient.secondFinger)
         }
         
         override var acceptsFirstResponder: Bool { true }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            UserDefaults.standard.bool(forKey: MirrorDockController.hoverInteractionsKey)
+        }
     }
     
-    func updateNSView(_ nsView: MTKView, context: Context) {
-        // Handle updates if needed
+    func updateNSView(_ nsView: MTKView, context: Context) {}
+
+    static func dismantleNSView(_ nsView: MTKView, coordinator: Coordinator) {
+        coordinator.detach()
     }
-    
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
-    
+
     class Coordinator: NSObject, MTKViewDelegate {
-        private var device: MTLDevice?
         private var commandQueue: MTLCommandQueue?
         private var pipelineState: MTLRenderPipelineState?
         private var textureCache: CVMetalTextureCache?
-        
-        private var currentBuffer: CVPixelBuffer?
-        private let lock = NSLock()
-        
+
+        private weak var view: MTKView?
+        private var frames: ScrcpyFrameHub?
+        private var occlusionObserver: NSObjectProtocol?
+        private let redraw = RedrawScheduler()
+
         func setupMetal(device: MTLDevice) {
-            self.device = device
-            self.commandQueue = device.makeCommandQueue()
-            
-            let library = try? device.makeLibrary(source: scrcpyShaders, options: nil)
+            commandQueue = device.makeCommandQueue()
+
+            let library = device.makeDefaultLibrary()
             let pipelineDescriptor = MTLRenderPipelineDescriptor()
             pipelineDescriptor.vertexFunction = library?.makeFunction(name: "video_vertex")
             pipelineDescriptor.fragmentFunction = library?.makeFunction(name: "video_fragment")
             pipelineDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-            
+
             do {
                 pipelineState = try device.makeRenderPipelineState(descriptor: pipelineDescriptor)
             } catch {
                 print("[MetalVideoView] Pipeline error: \(error)")
             }
-            
+
             CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &textureCache)
-            
-            // Subscribe to decoded frames
-            ScrcpyVideoDecoder.shared.onDecodedFrame = { [weak self] buffer in
-                self?.updateFrame(buffer)
+        }
+
+        func attach(to view: MTKView, frames: ScrcpyFrameHub) {
+            self.view = view
+            self.frames = frames
+            view.delegate = self
+
+            redraw.action = { [weak view] in view?.draw() }
+            let redraw = self.redraw
+            frames.observe(self) { redraw.schedule() }
+
+            occlusionObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { _ in
+                redraw.schedule()
             }
         }
-        
-        func updateFrame(_ buffer: CVPixelBuffer) {
-            lock.lock()
-            currentBuffer = buffer
-            lock.unlock()
+
+        func detach() {
+            frames?.removeObserver(self)
+            if let occlusionObserver {
+                NotificationCenter.default.removeObserver(occlusionObserver)
+            }
+            occlusionObserver = nil
         }
-        
-        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
-        
+
+        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            redraw.schedule()
+        }
+
         func draw(in view: MTKView) {
-            lock.lock()
-            guard let buffer = currentBuffer,
-                  let device = device,
-                  let commandQueue = commandQueue,
-                  let pipelineState = pipelineState,
-                  let textureCache = textureCache,
+            guard view.window?.occlusionState.contains(.visible) == true,
+                  let buffer = frames?.latest,
+                  let commandQueue, let pipelineState, let textureCache,
+                  let luma = texture(from: buffer, plane: 0, format: .r8Unorm, cache: textureCache),
+                  let chroma = texture(from: buffer, plane: 1, format: .rg8Unorm, cache: textureCache),
                   let drawable = view.currentDrawable,
-                  let renderPassDescriptor = view.currentRenderPassDescriptor else {
-                lock.unlock()
-                return
-            }
-            lock.unlock()
-            
-            let width = CVPixelBufferGetWidth(buffer)
-            let height = CVPixelBufferGetHeight(buffer)
-            
-            var textureY: CVMetalTexture?
-            var textureUV: CVMetalTexture?
-            
-            CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, textureCache, buffer, nil, .r8Unorm, width, height, 0, &textureY)
-            CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, textureCache, buffer, nil, .rg8Unorm, width/2, height/2, 1, &textureUV)
-            
-            guard let yTex = CVMetalTextureGetTexture(textureY!),
-                  let uvTex = CVMetalTextureGetTexture(textureUV!) else { return }
-            
-            guard let commandBuffer = commandQueue.makeCommandBuffer(),
+                  let renderPassDescriptor = view.currentRenderPassDescriptor,
+                  let commandBuffer = commandQueue.makeCommandBuffer(),
                   let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPassDescriptor) else { return }
-            
+
+            var isBT601 = isBT601(buffer)
             encoder.setRenderPipelineState(pipelineState)
-            encoder.setFragmentTexture(yTex, index: 0)
-            encoder.setFragmentTexture(uvTex, index: 1)
+            encoder.setFragmentTexture(CVMetalTextureGetTexture(luma), index: 0)
+            encoder.setFragmentTexture(CVMetalTextureGetTexture(chroma), index: 1)
+            encoder.setFragmentBytes(&isBT601, length: MemoryLayout<Bool>.size, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
             encoder.endEncoding()
-            
+
+            nonisolated(unsafe) let retained = [luma, chroma]
+            commandBuffer.addCompletedHandler { @Sendable _ in _ = retained }
             commandBuffer.present(drawable)
             commandBuffer.commit()
         }
-        
-        // Inline shaders for robustness in development
-        private let scrcpyShaders = """
-        #include <metal_stdlib>
-        using namespace metal;
 
-        struct VertexOut {
-            float4 position [[position]];
-            float2 texCoord;
-        };
-
-        vertex VertexOut video_vertex(uint vertexID [[vertex_id]]) {
-            const float2 vertices[] = {
-                { -1.0, -1.0 }, { 0.0, 1.0 },
-                {  1.0, -1.0 }, { 1.0, 1.0 },
-                { -1.0,  1.0 }, { 0.0, 0.0 },
-                {  1.0,  1.0 }, { 1.0, 0.0 }
-            };
-            VertexOut out;
-            out.position = float4(vertices[vertexID * 2], 0, 1);
-            out.texCoord = vertices[vertexID * 2 + 1];
-            return out;
+        private func texture(from buffer: CVPixelBuffer, plane: Int, format: MTLPixelFormat, cache: CVMetalTextureCache) -> CVMetalTexture? {
+            var texture: CVMetalTexture?
+            CVMetalTextureCacheCreateTextureFromImage(
+                kCFAllocatorDefault, cache, buffer, nil, format,
+                CVPixelBufferGetWidthOfPlane(buffer, plane), CVPixelBufferGetHeightOfPlane(buffer, plane),
+                plane, &texture
+            )
+            return texture
         }
 
-        fragment float4 video_fragment(VertexOut in [[stage_in]],
-                                      texture2d<float, access::sample> textureY [[texture(0)]],
-                                      texture2d<float, access::sample> textureUV [[texture(1)]]) {
-            sampler s(address::clamp_to_edge, filter::linear);
-            float y = textureY.sample(s, in.texCoord).r;
-            float2 uv = textureUV.sample(s, in.texCoord).rg - float2(0.5, 0.5);
-            float r = y + 1.5748 * uv.y;
-            float g = y - 0.1873 * uv.x - 0.4681 * uv.y;
-            float b = y + 1.8556 * uv.x;
-            return float4(r, g, b, 1.0);
+        private func isBT601(_ buffer: CVPixelBuffer) -> Bool {
+            guard let matrix = CVBufferCopyAttachment(buffer, kCVImageBufferYCbCrMatrixKey, nil) else { return false }
+            return CFEqual(matrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4)
         }
-        """
+    }
+}
+
+private nonisolated final class RedrawScheduler: @unchecked Sendable {
+    @MainActor var action: (() -> Void)?
+    private let lock = NSLock()
+    private var isPending = false
+
+    func schedule() {
+        let shouldDispatch = lock.withLock {
+            defer { isPending = true }
+            return !isPending
+        }
+        guard shouldDispatch else { return }
+        DispatchQueue.main.async {
+            self.lock.withLock { self.isPending = false }
+            self.action?()
+        }
     }
 }

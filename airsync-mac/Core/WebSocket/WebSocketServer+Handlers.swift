@@ -8,6 +8,7 @@ import Swifter
 import CryptoKit
 import UserNotifications
 import CoreGraphics
+import AppKit
 
 extension WebSocketServer {
     
@@ -38,6 +39,12 @@ extension WebSocketServer {
             handleNotificationUpdate(message)
         case .status:
             handleStatusUpdate(message)
+        case .lockStatus:
+            handleLockStatus(message)
+        case .mediaDragStart:
+            handleMediaDragStart(message)
+        case .mediaGridState:
+            handleMediaGridState(message)
         case .dismissalResponse:
             handleDismissalResponse(message)
         case .mediaControlResponse:
@@ -46,18 +53,6 @@ extension WebSocketServer {
             handleAppIcons(message)
         case .clipboardUpdate:
             handleClipboardUpdate(message)
-        case .fileTransferInit:
-            handleFileTransferInit(message)
-        case .fileChunk:
-            handleFileChunk(message, session: session)
-        case .fileChunkAck:
-            handleFileChunkAck(message)
-        case .fileTransferComplete:
-            handleFileTransferComplete(message)
-        case .transferVerified:
-            handleTransferVerified(message)
-        case .fileTransferCancel:
-            handleFileTransferCancel(message)
         case .macMediaControl:
             handleMacMediaControlRequest(message)
         case .callControlResponse:
@@ -75,6 +70,35 @@ extension WebSocketServer {
     }
 
     // MARK: - Private Handlers
+
+    private func handleMediaGridState(_ message: Message) {
+        guard let dict = message.data.value as? [String: Any],
+              let isOpen = dict["isOpen"] as? Bool else { return }
+        DispatchQueue.main.async {
+            AppState.shared.isMediaGridOpen = isOpen
+        }
+    }
+
+    private func handleMediaDragStart(_ message: Message) {
+        guard let dict = message.data.value as? [String: Any],
+              let path = dict["path"] as? String, !path.isEmpty else { return }
+        let name = dict["name"] as? String ?? (path as NSString).lastPathComponent
+        let thumbnail = (dict["thumbnail"] as? String)
+            .flatMap { Data(base64Encoded: $0) }
+            .flatMap { NSImage(data: $0) }
+        let sizeFraction = (dict["sizeFraction"] as? NSNumber)?.doubleValue ?? 0
+        DispatchQueue.main.async {
+            MediaDragCoordinator.shared.announce(path: path, name: name, thumbnail: thumbnail, sizeFraction: CGFloat(sizeFraction))
+        }
+    }
+
+    private func handleLockStatus(_ message: Message) {
+        guard let dict = message.data.value as? [String: Any],
+              let isLocked = dict["isLocked"] as? Bool else { return }
+        DispatchQueue.main.async {
+            AppState.shared.isAndroidLocked = isLocked
+        }
+    }
 
     /// Processes initial device handshake.
     /// Handles device registration, wallpaper syncing, and IP conflict resolution for local network priority.
@@ -121,6 +145,10 @@ extension WebSocketServer {
                 adbPorts: adbPorts,
                 deviceId: deviceId
             )
+
+            if let isLocked = dict["isLocked"] as? Bool {
+                AppState.shared.isAndroidLocked = isLocked
+            }
 
             if let base64 = dict["wallpaper"] as? String {
                 AppState.shared.currentDeviceWallpaperBase64 = base64
@@ -494,160 +522,6 @@ extension WebSocketServer {
         }
     }
 
-    private func handleFileTransferInit(_ message: Message) {
-        if let dict = message.data.value as? [String: Any],
-           let id = dict["id"] as? String,
-           let name = dict["name"] as? String,
-           let size = dict["size"] as? Int,
-           let mime = dict["mime"] as? String {
-            let chunkSize = dict["chunkSize"] as? Int ?? 64 * 1024
-            let checksum = dict["checksum"] as? String
-
-            let tempDir = FileManager.default.temporaryDirectory
-            let safeName = name.replacingOccurrences(of: "/", with: "_")
-            let tempFile = tempDir.appendingPathComponent("incoming_\(id)_\(safeName)")
-            FileManager.default.createFile(atPath: tempFile.path, contents: nil, attributes: nil)
-            let handle = try? FileHandle(forWritingTo: tempFile)
-
-            let io = IncomingFileIO(id: id, name: name, size: size, mime: mime, tempUrl: tempFile, fileHandle: handle, chunkSize: chunkSize)
-            self.lock.lock()
-            incomingFiles[id] = io
-            if let checksum = checksum {
-                incomingFilesChecksum[id] = checksum
-            }
-            self.lock.unlock()
-        }
-    }
-
-    /// Handles incoming file chunks.
-    /// Writes data to the temporary file handle on a serial queue to ensure thread safety.
-    private func handleFileChunk(_ message: Message, session: WebSocketSession) {
-        if let dict = message.data.value as? [String: Any],
-           let id = dict["id"] as? String,
-           let index = dict["index"] as? Int,
-           let chunkBase64 = dict["chunk"] as? String {
-            
-            self.lock.lock()
-            let io = incomingFiles[id]
-            self.lock.unlock()
-
-            if var io = io, let data = Data(base64Encoded: chunkBase64, options: .ignoreUnknownCharacters) {
-                fileQueue.async {
-                    let offset = UInt64(index * io.chunkSize)
-                    if let fh = io.fileHandle {
-                        do {
-                            try fh.seek(toOffset: offset)
-                            try fh.write(contentsOf: data)
-                        } catch {
-                            print("[websocket] (file-transfer) Write failed for chunk \(index): \(error)")
-                        }
-                    }
-                }
-                
-                self.lock.lock()
-                io.bytesReceived += data.count
-                incomingFiles[id] = io
-                self.lock.unlock()
-            }
-            
-            let ackMsg = FileTransferProtocol.buildChunkAck(id: id, index: index)
-            self.sendToFirstAvailable(message: ackMsg)
-        }
-    }
-
-    private func handleFileTransferComplete(_ message: Message) {
-        if let dict = message.data.value as? [String: Any],
-           let id = dict["id"] as? String {
-            
-            self.lock.lock()
-            let state = incomingFiles[id]
-            self.lock.unlock()
-
-            if let state = state {
-                fileQueue.async {
-                    state.fileHandle?.closeFile()
-                    
-                    var totalBytes: UInt64 = 0
-                    do {
-                        let attr = try FileManager.default.attributesOfItem(atPath: state.tempUrl.path)
-                        totalBytes = attr[.size] as? UInt64 ?? 0
-                    } catch {
-                        print("[websocket] (file-transfer) Failed to get size for validation: \(error)")
-                    }
-                    
-                    let expectedSize = state.size
-                    let resolvedName = state.name
-                    
-                    if Int(totalBytes) != expectedSize {
-                        print("[websocket] (file-transfer) Size mismatch for \(resolvedName): \(totalBytes)/\(expectedSize)")
-                        try? FileManager.default.removeItem(at: state.tempUrl)
-                        self.lock.lock()
-                        self.incomingFiles.removeValue(forKey: id)
-                        self.incomingFilesChecksum.removeValue(forKey: id)
-                        self.lock.unlock()
-                        return 
-                    }
-                    
-                    self.lock.lock()
-                    let expectedChecksum = self.incomingFilesChecksum[id]
-                    self.lock.unlock()
-
-                    if let expected = expectedChecksum {
-                        if let fileData = try? Data(contentsOf: state.tempUrl) {
-                            let computed = SHA256.hash(data: fileData).compactMap { String(format: "%02x", $0) }.joined()
-                            if computed != expected {
-                                print("[websocket] (file-transfer) Checksum mismatch for incoming file id=\(id)")
-                            }
-                        }
-                        self.lock.lock()
-                        self.incomingFilesChecksum.removeValue(forKey: id)
-                        self.lock.unlock()
-                    }
-
-                    if let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
-                        do {
-                            var finalName = resolvedName
-                            var finalDest = downloads.appendingPathComponent(finalName)
-                            var counter = 1
-                            
-                            let nsString = resolvedName as NSString
-                            let baseName = nsString.deletingPathExtension
-                            let extensionStr = nsString.pathExtension
-                            let hasExtension = !extensionStr.isEmpty
-                            
-                            while FileManager.default.fileExists(atPath: finalDest.path) {
-                                if hasExtension {
-                                    finalName = "\(baseName)(\(counter)).\(extensionStr)"
-                                } else {
-                                    finalName = "\(baseName)(\(counter))"
-                                }
-                                finalDest = downloads.appendingPathComponent(finalName)
-                                counter += 1
-                            }
-                            
-                            try FileManager.default.moveItem(at: state.tempUrl, to: finalDest)
-
-                            DispatchQueue.main.async {
-                                AppState.shared.postNativeNotification(
-                                    id: "incoming_file_\(id)",
-                                    appName: "AirSync",
-                                    title: "Received: \(finalName)",
-                                    body: "Saved to Downloads"
-                                )
-                            }
-                        } catch {
-                            print("[websocket] (file-transfer) Failed to move incoming file: \(error)")
-                        }
-                    }
-                    
-                    self.lock.lock()
-                    self.incomingFiles.removeValue(forKey: id)
-                    self.lock.unlock()
-                }
-            }
-        }
-    }
-
     private func handleBrowseData(_ message: Message) {
         if let dict = message.data.value as? [String: Any],
            let path = dict["path"] as? String,
@@ -822,40 +696,8 @@ extension WebSocketServer {
     private func handleClipboardUpdate(_ message: Message) {
         if let dict = message.data.value as? [String: Any],
            let text = dict["text"] as? String {
-            AppState.shared.updateClipboardFromAndroid(text)
-        }
-    }
-
-    private func handleFileChunkAck(_ message: Message) {
-        if let dict = message.data.value as? [String: Any],
-           let id = dict["id"] as? String,
-           let index = dict["index"] as? Int {
-            self.lock.lock()
-            if var set = outgoingAcks[id] {
-                set.insert(index)
-                outgoingAcks[id] = set
-            }
-            self.lock.unlock()
-        }
-    }
-
-    private func handleTransferVerified(_ message: Message) {
-        if let dict = message.data.value as? [String: Any],
-           let id = dict["id"] as? String,
-           let verified = dict["verified"] as? Bool {
-            AppState.shared.postNativeNotification(
-                id: "transfer_verified_\(id)",
-                appName: "AirSync",
-                title: "Transfer complete",
-                body: verified ? "File sent successfully" : "File might be incomplete"
-            )
-        }
-    }
-
-    private func handleFileTransferCancel(_ message: Message) {
-        if let dict = message.data.value as? [String: Any],
-           let id = dict["id"] as? String {
-            print("[websocket] Transfer \(id) cancelled by remote.")
+            let sensitive = (dict["sensitive"] as? Bool) ?? false
+            AppState.shared.updateClipboardFromAndroid(text, sensitive: sensitive)
         }
     }
 
@@ -872,9 +714,11 @@ extension WebSocketServer {
 
     private func sendMacMediaControlResponse(action: String, success: Bool) {
         let payload: [String: Any] = ["type": "macMediaControlResponse", "data": ["action": action, "success": success]]
-        if let data = try? JSONSerialization.data(withJSONObject: payload) {
-            sendDataToFirstAvailable(data)
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else {
+            print("[websocket] Failed to encode macMediaControlResponse")
+            return
         }
+        sendDataToFirstAvailable(data)
     }
 
     private func sendMacInfoResponse() {
@@ -895,7 +739,8 @@ extension WebSocketServer {
             exactDeviceName: exactDeviceName,
             isPlusSubscription: isPlusSubscription,
             version: appVersion,
-            savedAppPackages: savedAppPackages
+            savedAppPackages: savedAppPackages,
+            isLocked: ScreenLockMonitor.shared.isLocked
         )
 
         do {
