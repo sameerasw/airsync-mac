@@ -243,8 +243,7 @@ class WebSocketServer: ObservableObject {
                 }
                 
                 if sessionCount == 1 {
-                    // Swifter callbacks run on a thread without a run loop; the volume Timer must be scheduled on main.
-                    DispatchQueue.main.async { MacRemoteManager.shared.startVolumeMonitoring() }
+                    MacRemoteManager.shared.startVolumeMonitoring()
                     self.startPing()
                 }
             },
@@ -258,7 +257,7 @@ class WebSocketServer: ObservableObject {
                 self.lock.unlock()
                 
                 if sessionCount == 0 {
-                    DispatchQueue.main.async { MacRemoteManager.shared.stopVolumeMonitoring() }
+                    MacRemoteManager.shared.stopVolumeMonitoring()
                     self.stopPing()
                 }
                 
