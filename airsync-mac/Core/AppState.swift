@@ -1306,7 +1306,7 @@ class AppState: ObservableObject {
         if useADBWhenPossible && adbConnected {
             ADBConnector.pull(remotePath: path)
         } else {
-            WebSocketServer.shared.sendPullRequest(path: path)
+            browseError = "Downloading files requires an ADB connection."
         }
     }
 
@@ -1330,7 +1330,7 @@ class AppState: ObservableObject {
             if isDirectory {
                 print("[state] Network transfer does not support folders.")
             } else {
-                WebSocketServer.shared.sendFile(url: url)
+                quickShareToPhone([url])
             }
         }
     }
@@ -1539,6 +1539,13 @@ class AppState: ObservableObject {
                     print("[state] (clipboard) updated (\(copiedString.count) chars, sensitive=\(concealed))")
                 }
             }
+    }
+
+    /// Sends files to the connected phone over Quick Share (the Android app no longer accepts WebSocket file transfers).
+    func quickShareToPhone(_ urls: [URL]) {
+        QuickShareManager.shared.transferURLs = urls
+        QuickShareManager.shared.startDiscovery(autoTargetName: device?.name)
+        showingQuickShareTransfer = true
     }
 
     func sendClipboardToAndroid(text: String, sensitive: Bool = false) {
