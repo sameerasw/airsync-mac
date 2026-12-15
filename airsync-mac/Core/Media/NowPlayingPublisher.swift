@@ -41,7 +41,7 @@ final class NowPlayingPublisher {
     private var lastOutputRouteChangeAt: Date = .distantPast
     /// macOS sends play/pause to the Now Playing app when Bluetooth headphones disconnect or switch.
     /// Those commands are not user intent, so they must not start or stop music on the phone.
-    private let outputRouteChangeQuietInterval: TimeInterval = 3.0
+    private let outputRouteChangeQuietInterval: TimeInterval = 2.0
     private var outputRouteListenerInstalled = false
     /// How long a media command waits for a possible output-change notification before it is sent.
     private let commandHoldInterval: TimeInterval = 0.6
@@ -217,20 +217,28 @@ final class NowPlayingPublisher {
             print("[NowPlayingPublisher] Dropped \(name): phone is not playing")
             return .success
         }
+        let previousCommandStamp = lastCommandSentAt
+        let wasPlaying = currentInfo?.isPlaying
         lastCommandSentAt = now
+
+        // The UI responds immediately; only the network send is held.
+        optimisticUpdate?(self)
 
         // Hold the command briefly: when headphones disconnect, macOS may deliver the automatic
         // play/pause before the default-output-change notification. Forward it only if no output
-        // change happened shortly before or during the hold.
+        // change happened shortly before the command or during the hold.
         DispatchQueue.main.asyncAfter(deadline: .now() + commandHoldInterval) { [weak self] in
             guard let self = self else { return }
-            if Date().timeIntervalSince(self.lastOutputRouteChangeAt)
-                < self.outputRouteChangeQuietInterval + self.commandHoldInterval {
+            if self.lastOutputRouteChangeAt.timeIntervalSince(now) > -self.outputRouteChangeQuietInterval {
                 print("[NowPlayingPublisher] Dropped \(name): audio output changed (headphones)")
+                // Undo the optimistic state and don't let a dropped command debounce the next real one.
+                if optimisticUpdate != nil, let wasPlaying = wasPlaying {
+                    self.publishPlaybackStateUpdate(playing: wasPlaying)
+                }
+                self.lastCommandSentAt = previousCommandStamp
                 return
             }
             WebSocketServer.shared.sendAndroidMediaControl(action: action)
-            optimisticUpdate?(self)
         }
         return .success
     }
