@@ -260,6 +260,11 @@ class AppState: ObservableObject {
                 self.isConnectionWeak = false
             } else if oldValue == nil {
                 self.selectedTab = .notifications
+                if device?.isRegularConnection == true,
+                   UserDefaults.standard.bool(forKey: MirrorDockController.startDockedKey),
+                   !isNativeMirroring {
+                    isNativeMirroring = true
+                }
             }
 
             if let d = device, !d.isBLE, !d.name.isEmpty {
@@ -1243,6 +1248,11 @@ class AppState: ObservableObject {
                 UserDefaults.standard.isManuallyDisconnected = true
                 WebSocketServer.shared.sendDisconnectRequest()
             }
+
+            self.isNativeMirroring = false
+            self.isNativeDesktopMirroring = false
+            self.isSidebarMirroring = false
+            ScrcpyServerManager.shared.stopActiveSession()
 
             // Then locally reset state
             self.device = nil

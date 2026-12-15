@@ -65,6 +65,11 @@ final class ScrcpyServerManager {
         teardown(streamClient: streamClient)
     }
 
+    func stopActiveSession() {
+        guard currentSession != nil else { return }
+        teardown(streamClient: ScrcpyStreamClient.shared)
+    }
+
     private func teardown(streamClient: ScrcpyStreamClient) {
         currentSession = nil
         sessionTask?.cancel()
