@@ -135,6 +135,7 @@
   "mirror.locked.unlockPhone": "Unlock your phone",
   "mirror.startPrompt": "Click to start mirroring",
   "settings.mirroring.startDocked": "Start docked",
+  "mirror.screenshot": "Take screenshot",
   "mirror.drop.send": "Drop to send to phone",
   "mirror.locked.tapToReconnect": "Tap to reconnect",
   "settings.mirroring.disconnectAfterLocked": "Disconnect after locked for",

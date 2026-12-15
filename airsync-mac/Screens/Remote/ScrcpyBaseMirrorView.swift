@@ -327,6 +327,22 @@ struct ScrcpyBaseMirrorView: View {
                 Spacer()
             }
             .allowsHitTesting(false)
+
+            HStack {
+                Spacer()
+                Button {
+                    SummonManager.shared.summonScreenshot()
+                } label: {
+                    Image(systemName: "camera.viewfinder")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.primary.opacity(0.7))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L("mirror.screenshot"))
+                .padding(.trailing, 10)
+            }
         }
         .frame(height: 36)
         .background(Color.clear)
