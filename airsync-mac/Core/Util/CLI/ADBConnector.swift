@@ -178,7 +178,10 @@ struct ADBConnector {
                     return
                 }
 
-                if killServer {
+                if killServer && UsbLinkManager.shared.isActive {
+                    logBinaryDetection("Skipping adb kill-server: the USB link depends on the running server.")
+                }
+                if killServer && !UsbLinkManager.shared.isActive {
                     logBinaryDetection("Manual connection requested. Killing ADB server first...")
                     let process = Process()
                     process.executableURL = URL(fileURLWithPath: adbPath)

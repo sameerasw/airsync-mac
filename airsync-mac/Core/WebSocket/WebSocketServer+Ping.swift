@@ -132,13 +132,11 @@ extension WebSocketServer {
             
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 guard let self = self else { return }
-                self.lock.lock()
-                defer { self.lock.unlock() }
-                if let key = key, let encrypted = encryptMessage(pingJson, using: key) {
-                    session.writeText(encrypted)
-                } else {
-                    session.writeText(pingJson)
-                }
+                let text: String
+                if let key = key, let encrypted = encryptMessage(pingJson, using: key) { text = encrypted } else { text = pingJson }
+                socketWriteLock.lock()      // same wire lock as video / audio / text, so a ping never lands inside a frame
+                session.writeText(text)
+                socketWriteLock.unlock()
             }
         }
     }

@@ -231,7 +231,7 @@ public class SharedImagePopupManager: NSObject, ObservableObject {
             let windowWidth: CGFloat = 300
             let h = self.windowHeight
 
-            let screen = NSScreen.main ?? NSScreen.screens.first
+            let screen = self.popupScreen()
             let screenFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
 
             let onLeft = AppState.shared.popupSharedImagesOnLeft
@@ -251,6 +251,7 @@ public class SharedImagePopupManager: NSObject, ObservableObject {
             panel.hasShadow = false
             panel.level = .floating
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.hidesOnDeactivate = false      // a panel hides itself when AirSync is not the active app, which is exactly when a file arrives
             panel.alphaValue = 1.0
 
             let hostingView = NSHostingView(rootView: SharedImageOverlayView())
@@ -261,7 +262,19 @@ public class SharedImagePopupManager: NSObject, ObservableObject {
             panel.orderFrontRegardless()
         } else {
             self.updateWindowPosition()
+            self.window?.orderFrontRegardless()
         }
+    }
+
+    /// A real screen: the one under the mouse, never AirSync's own extended display (that one only exists on the phone, so a popup placed there is invisible).
+    private func popupScreen() -> NSScreen? {
+        func isAirSyncDisplay(_ s: NSScreen) -> Bool {
+            guard let n = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+            return CGDisplayVendorNumber(n.uint32Value) == 0x4153
+        }
+        let real = NSScreen.screens.filter { !isAirSyncDisplay($0) }
+        let mouse = NSEvent.mouseLocation
+        return real.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? real.first ?? NSScreen.main ?? NSScreen.screens.first
     }
 
     public func dismiss(imageID: UUID) {
@@ -301,7 +314,7 @@ public class SharedImagePopupManager: NSObject, ObservableObject {
         let windowWidth: CGFloat = 300
         let h = self.windowHeight
 
-        let screen = NSScreen.main ?? NSScreen.screens.first
+        let screen = self.popupScreen()
         let screenFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
 
         let onLeft = AppState.shared.popupSharedImagesOnLeft

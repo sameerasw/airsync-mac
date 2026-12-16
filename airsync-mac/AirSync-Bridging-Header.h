@@ -4,3 +4,4 @@
 //
 
 #import "Core/QuickShare/NDNotificationCenterHackery.h"
+#import "Core/Cast/CGVirtualDisplayPrivate.h"

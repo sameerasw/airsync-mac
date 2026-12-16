@@ -134,6 +134,7 @@ class WebSocketServer: ObservableObject {
                 self.lock.unlock()
 
                 self.startNetworkMonitoring()
+                UsbLinkManager.shared.start(port: port)
             } catch {
                 self.lock.unlock()
                 DispatchQueue.main.async { AppState.shared.webSocketStatus = .failed(error: "\(error)") }
@@ -240,6 +241,7 @@ class WebSocketServer: ObservableObject {
                 let wasPrimary = (ObjectIdentifier(session) == self.primarySessionID)
                 if wasPrimary { self.primarySessionID = nil }
                 self.lock.unlock()
+                if wasPrimary { CastManager.shared.stop(why: "disconnected", notifyPhone: false) }
                 
                 if sessionCount == 0 {
                     MacRemoteManager.shared.stopVolumeMonitoring()
@@ -248,6 +250,14 @@ class WebSocketServer: ObservableObject {
                 
                 if wasPrimary {
                     DispatchQueue.main.async {
+                        // The phone may already have reconnected on another transport (USB <-> Wi-Fi switch)
+                        self.lock.lock()
+                        let replaced = self.primarySessionID != nil
+                        self.lock.unlock()
+                        if replaced {
+                            print("[websocket] Primary session closed but a replacement already took over. Skipping teardown.")
+                            return
+                        }
                         AppState.shared.disconnectDevice(manual: false)
                         ADBConnector.disconnectADB()
                         AppState.shared.adbConnected = false
@@ -315,6 +325,18 @@ class WebSocketServer: ObservableObject {
 
         print("[websocket] Scheduling server restart in 1.5 s…")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            // If the phone already reconnected (e.g. failed over from USB to Wi-Fi), restarting would kill that new session
+            self.lock.lock()
+            let now = Date()
+            let hasFreshSession = self.activeSessions.contains {
+                now.timeIntervalSince(self.lastActivity[ObjectIdentifier($0)] ?? .distantPast) < 5
+            }
+            if hasFreshSession { self.isRestarting = false }
+            self.lock.unlock()
+            if hasFreshSession {
+                print("[websocket] A live session already exists. Skipping server restart.")
+                return
+            }
             self.stop()
             self.start(port: port)
 

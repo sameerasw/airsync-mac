@@ -67,7 +67,10 @@ extension WebSocketServer {
         case .browseData:
             handleBrowseData(message)
         case .userDisconnected:
+            CastManager.shared.stop(why: "disconnected", notifyPhone: false)
             handleUserDisconnected()
+        case .castRequest, .castStart, .castFrame, .castState, .castStop, .castKey, .castInput, .castConfig, .castSources, .castNote:
+            handleCastMessage(message)
         case .volumeControl, .macVolume, .toggleAppNotif, .browseLs, .wakeUpRequest, .macMediaControlResponse, .macInfo, .callControl, .pong:
             // Outgoing or unexpected messages
             break
@@ -83,7 +86,7 @@ extension WebSocketServer {
         self.lock.lock()
         
         let incomingTargetIp = (message.data.value as? [String: Any])?["targetIpAddress"] as? String ?? ""
-        let isIncomingLocal = ipIsPrivatePreferred(incomingTargetIp)
+        let isIncomingLocal = ipIsPrivatePreferred(incomingTargetIp) || ipIsLoopback(incomingTargetIp)
         
         if let oldPrimary = primarySessionID, oldPrimary != sessionId {
             if isIncomingLocal {
@@ -106,7 +109,11 @@ extension WebSocketServer {
            let port = dict["port"] as? Int {
 
             if let targetIp = dict["targetIpAddress"] as? String {
-                AppState.shared.activeMacIp = targetIp.trimmingCharacters(in: .whitespaces)
+                let trimmedTarget = targetIp.trimmingCharacters(in: .whitespaces)
+                // Over the USB tunnel the phone reports 127.0.0.1, which is not the Mac's LAN address
+                if !ipIsLoopback(trimmedTarget) {
+                    AppState.shared.activeMacIp = trimmedTarget
+                }
             }
 
             let version = dict["version"] as? String ?? "2.0.0"
@@ -634,6 +641,12 @@ extension WebSocketServer {
                                     title: "Received: \(finalName)",
                                     body: "Saved to Downloads"
                                 )
+                                // same on-screen card as Quick Share, so a file is visible even when macOS banners are off
+                                let cardOn = AppState.shared.popupSharedImages
+                                print("[sharecard] file received \(finalName): popup setting \(cardOn ? "on" : "OFF")")
+                                if cardOn {
+                                    SharedImagePopupManager.shared.show(fileURL: finalDest)
+                                }
                             }
                         } catch {
                             print("[websocket] (file-transfer) Failed to move incoming file: \(error)")
@@ -820,8 +833,13 @@ extension WebSocketServer {
     }
 
     private func handleClipboardUpdate(_ message: Message) {
-        if let dict = message.data.value as? [String: Any],
-           let text = dict["text"] as? String {
+        guard let dict = message.data.value as? [String: Any] else { return }
+        // a screenshot from the phone: {"image": base64 JPEG/PNG, "mime": ...}
+        if let b64 = dict["image"] as? String, let data = Data(base64Encoded: b64) {
+            DispatchQueue.main.async { AppState.shared.updateClipboardImageFromAndroid(data) }
+            return
+        }
+        if let text = dict["text"] as? String {
             AppState.shared.updateClipboardFromAndroid(text)
         }
     }

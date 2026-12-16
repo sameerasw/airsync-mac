@@ -44,6 +44,8 @@ enum MessageType: String, Codable {
     // file browser
     case browseLs
     case browseData
+    // screen cast (Mac -> phone) + touch control (phone -> Mac)
+    case castRequest, castStart, castFrame, castState, castStop, castKey, castInput, castConfig, castSources, castNote
 }
 
 struct Message: Codable {

@@ -91,6 +91,12 @@ extension WebSocketServer {
         return adapters
     }
 
+    /// The wired link arrives over `adb reverse`, so the phone reports 127.0.0.1 as its target address.
+    func ipIsLoopback(_ ip: String) -> Bool {
+        let v = ip.trimmingCharacters(in: .whitespaces).lowercased()
+        return v == "127.0.0.1" || v == "localhost" || v == "::1" || v == "[::1]"
+    }
+
     func ipIsPrivatePreferred(_ ip: String) -> Bool {
         if ip.hasPrefix("192.168.") { return true }
         if ip.hasPrefix("10.") { return true }
@@ -196,5 +202,117 @@ extension WebSocketServer {
 #endif
         }
         return nil
+    }
+}
+
+
+// MARK: - Wired (USB) link
+
+/// Keeps `adb reverse tcp:<port> tcp:<port>` alive for any USB-attached phone, so the phone can reach this
+/// server on its own 127.0.0.1:<port> through the cable. The phone prefers that route when a cable is attached
+/// and falls back to Wi-Fi when it is not available. Nothing needs to be configured per connection.
+///
+/// Opt out with: defaults write <bundle id> wiredLinkEnabled -bool NO
+final class UsbLinkManager {
+    static let shared = UsbLinkManager()
+    static let enabledKey = "wiredLinkEnabled"
+
+    private let queue = DispatchQueue(label: "com.airsync.usblink", qos: .utility)
+    private let stateLock = NSLock()
+    private var timer: DispatchSourceTimer?
+    private var adbPath: String?
+    private var adbLookupCountdown = 0
+    private var port: UInt16 = 6996
+    private var knownSerials: Set<String> = []
+    private var _isActive = false
+
+    /// True while at least one USB phone has the reverse tunnel in place.
+    /// ADBConnector reads this so it does not kill the adb server, which would drop the tunnel.
+    var isActive: Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return _isActive
+    }
+
+    private func setActive(_ value: Bool) {
+        stateLock.lock(); _isActive = value; stateLock.unlock()
+    }
+
+    /// Safe to call repeatedly (e.g. after a server restart).
+    func start(port: UInt16) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.port = port
+            if self.timer != nil { return }
+            if (UserDefaults.standard.object(forKey: UsbLinkManager.enabledKey) as? Bool) == false { return }
+            let t = DispatchSource.makeTimerSource(queue: self.queue)
+            t.schedule(deadline: .now() + 1.0, repeating: 1.5, leeway: .milliseconds(300))
+            t.setEventHandler { [weak self] in self?.poll() }
+            t.resume()
+            self.timer = t
+            print("[usb-link] Watching for USB-attached phones")
+        }
+    }
+
+    private func resolveADB() -> String? {
+        if let adbPath = adbPath { return adbPath }
+        if adbLookupCountdown > 0 { adbLookupCountdown -= 1; return nil }
+        // Same lookup as ADBConnector, so both always talk to the same adb server version.
+        if let found = ADBConnector.findExecutable(named: "adb", fallbackPaths: ADBConnector.possibleADBPaths) {
+            adbPath = found
+            return found
+        }
+        adbLookupCountdown = 20   // retry about every 30 s instead of on every poll
+        return nil
+    }
+
+    private func poll() {
+        guard let adb = resolveADB() else { setActive(false); return }
+
+        // USB devices are the ones with a "usb:" field. Wireless entries never have it.
+        let devices = run(adb, ["devices", "-l"])
+        var serials: [String] = []
+        for line in devices.split(separator: "\n") {
+            let l = String(line)
+            guard l.contains(" device "), l.contains(" usb:") else { continue }
+            if let serial = l.split(separator: " ").first { serials.append(String(serial)) }
+        }
+
+        let mapping = "tcp:\(port) tcp:\(port)"
+        var live = false
+        for serial in serials {
+            let existing = run(adb, ["-s", serial, "reverse", "--list"])
+            if existing.contains(mapping) { live = true; continue }
+            let result = run(adb, ["-s", serial, "reverse", "tcp:\(port)", "tcp:\(port)"]).lowercased()
+            if result.contains("error") || result.contains("failed") || result.contains("not found") {
+                print("[usb-link] adb reverse failed for \(serial): \(result.trimmingCharacters(in: .whitespacesAndNewlines))")
+            } else {
+                print("[usb-link] Wired tunnel up for \(serial) (phone can use 127.0.0.1:\(port))")
+                live = true
+            }
+        }
+
+        let current = Set(serials)
+        if current != knownSerials {
+            if current.isEmpty { print("[usb-link] USB phone detached") }
+            knownSerials = current
+        }
+        setActive(live)
+    }
+
+    private func run(_ path: String, _ args: [String], timeout: TimeInterval = 4) -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = args
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do { try process.run() } catch { return "" }
+        // Not on `queue`: that is blocked right here while we read.
+        let killer = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: killer)
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        killer.cancel()
+        return String(decoding: data, as: UTF8.self)
     }
 }

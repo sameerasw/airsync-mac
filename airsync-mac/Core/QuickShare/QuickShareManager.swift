@@ -296,10 +296,14 @@ public class QuickShareManager: NSObject, ObservableObject, MainAppDelegate, Sha
         self.transferState = .finished
         self.transferProgress = 1.0
         
-        // Pop up overlay if enabled and exactly one file transferred
-        if AppState.shared.popupSharedImages, urls.count == 1, let firstURL = urls.first {
+        // Corner card for every received file of any type, one card each (the card stack keeps the newest few)
+        let cardOn = AppState.shared.popupSharedImages
+        print("[sharecard] quick share finished: \(urls.count) file(s), popup setting \(cardOn ? "on" : "OFF")")
+        if cardOn {
             DispatchQueue.main.async {
-                SharedImagePopupManager.shared.show(fileURL: firstURL)
+                for url in urls {
+                    SharedImagePopupManager.shared.show(fileURL: url)
+                }
             }
         }
         

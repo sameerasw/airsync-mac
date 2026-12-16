@@ -14,9 +14,12 @@ extension WebSocketServer {
 
     func broadcast(message: String) {
         lock.lock()
-        defer { lock.unlock() }
-        guard primarySessionID != nil else { return }
-        activeSessions.forEach { $0.writeText(message) }
+        guard primarySessionID != nil else { lock.unlock(); return }
+        let sessions = activeSessions
+        lock.unlock()
+        socketWriteLock.lock()
+        defer { socketWriteLock.unlock() }
+        sessions.forEach { $0.writeText(message) }
     }
 
     @discardableResult
@@ -27,17 +30,24 @@ extension WebSocketServer {
     @discardableResult
     func sendDataToFirstAvailable(_ data: Data) -> Bool {
         lock.lock()
-        defer { lock.unlock() }
         guard let pId = primarySessionID,
               let session = activeSessions.first(where: { ObjectIdentifier($0) == pId }) else {
+            lock.unlock()
             return false
         }
         let key = symmetricKey
-        
+        lock.unlock()   // never hold the server lock across a socket write
+
+        let text: String?
         if let key = key, let encrypted = encryptData(data, using: key) {
-            session.writeText(encrypted)
-        } else if let message = String(data: data, encoding: .utf8) {
-            session.writeText(message)
+            text = encrypted
+        } else {
+            text = String(data: data, encoding: .utf8)
+        }
+        if let text = text {
+            socketWriteLock.lock()      // one writer on the wire at a time
+            session.writeText(text)
+            socketWriteLock.unlock()
         }
         return true
     }

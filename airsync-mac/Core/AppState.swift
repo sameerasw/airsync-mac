@@ -1377,6 +1377,10 @@ class AppState: ObservableObject {
         }
 
         let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { s in
+            // authorizationStatus 2 = allowed; alertStyle 0 = none, 1 = banner, 2 = alert
+            print("[state] (notification) macOS permission: auth=\(s.authorizationStatus.rawValue) alertStyle=\(s.alertStyle.rawValue)")
+        }
         let content = UNMutableNotificationContent()
         content.title = "\(appName) - \(title)"
         content.body = body
@@ -1520,18 +1524,51 @@ class AppState: ObservableObject {
     }
 
     func sendClipboardToAndroid(text: String) {
-        let message = """
-    {
-        "type": "clipboardUpdate",
-        "data": {
-            "text": "\(text.replacingOccurrences(of: "\"", with: "\\\""))"
+        // Real JSON encoding: hand-escaping only handled quotes, so any text with a newline, tab or backslash became invalid JSON and was dropped
+        let payload: [String: Any] = ["type": "clipboardUpdate", "data": ["text": text]]
+        if let data = try? JSONSerialization.data(withJSONObject: payload),
+           let message = String(data: data, encoding: .utf8) {
+            WebSocketServer.shared.sendClipboardUpdate(message)
         }
-    }
-    """
-        WebSocketServer.shared.sendClipboardUpdate(message)
         
         // Also send via BLE
         BLETransportBridge.shared.sendClipboard(text)
+    }
+
+    /// A screenshot taken on the phone: put it on the Mac clipboard as an image (paste with Cmd+V).
+    func updateClipboardImageFromAndroid(_ data: Data) {
+        guard let image = NSImage(data: data), let tiff = image.tiffRepresentation else {
+            print("[state] (clipboard) could not decode the image from the phone")
+            return
+        }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        var pngData: Data?
+        if let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
+            pngData = png
+            pasteboard.setData(png, forType: .png)
+        }
+        pasteboard.setData(tiff, forType: .tiff)
+        self.lastClipboardChangeCount = pasteboard.changeCount      // so the clipboard monitor does not treat it as a new local copy
+
+        // Same as Summon: save it to Downloads and keep it in the corner so it can be dragged anywhere
+        if self.showSummonedFiles, let png = pngData,
+           let downloads = try? FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask, appropriateFor: nil, create: true) {
+            let f = DateFormatter()
+            f.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+            let stamp = f.string(from: Date())
+            var dest = downloads.appendingPathComponent("Screenshot \(stamp).png")
+            var n = 1
+            while FileManager.default.fileExists(atPath: dest.path) {
+                dest = downloads.appendingPathComponent("Screenshot \(stamp) (\(n)).png")
+                n += 1
+            }
+            if (try? png.write(to: dest)) != nil {
+                SharedImagePopupManager.shared.show(fileURL: dest)
+                return
+            }
+        }
+        self.postNativeNotification(id: "clipboard", appName: "Clipboard", title: "Screenshot", body: "Copied to your Mac clipboard")
     }
 
     func updateClipboardFromAndroid(_ text: String) {
