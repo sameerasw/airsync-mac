@@ -160,9 +160,9 @@ class BLETransportBridge {
         DispatchQueue.main.async {
             // Update clipboard if sync enabled
             if AppState.shared.isClipboardSyncEnabled {
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                pasteboard.setString(text, forType: .string)
+                // Same handling as the Wi-Fi path (sensitive handling, link notification, no echo
+                // back to the phone) instead of writing the general pasteboard directly.
+                AppState.shared.updateClipboardFromAndroid(text)
             }
         }
     }
