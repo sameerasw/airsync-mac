@@ -1615,10 +1615,9 @@ class AppState: ObservableObject {
                     extraUserInfo: ["url": url.absoluteString]
                 )
             }
-        } else {
-            // Non-plus users or non-URL clipboard content: simple clipboard update notification
-            self.postNativeNotification(id: "clipboard", appName: "Clipboard", title: "Updated", body: text)
         }
+        // No "Clipboard Updated" notification: its body repeated the copied text (possibly a
+        // password from an app that does not mark it sensitive) in Notification Center.
     }
 
     private func stopClipboardMonitoring() {
