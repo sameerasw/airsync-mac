@@ -88,7 +88,7 @@ class DiscoveryManager: ObservableObject {
         }
 
         // Verify TCP reachability over Wi-Fi socket before exposing to UI or auto-switching
-        verifyIPReachability(ip: bestIP, port: detected.port) { [weak self] isReachable in
+        verifyIPReachability(ip: bestIP, port: Self.reachablePort(detected)) { [weak self] isReachable in
             guard let self = self else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
@@ -117,7 +117,7 @@ class DiscoveryManager: ObservableObject {
                                 return
                             }
 
-                            self.verifyIPReachability(ip: targetIP, port: targetDevice.port) { isStillReachable in
+                            self.verifyIPReachability(ip: targetIP, port: Self.reachablePort(targetDevice)) { isStillReachable in
                                 guard isStillReachable else {
                                     print("[DiscoveryManager] Wi-Fi device socket closed before auto-switch. Cancelling switch.")
                                     return
@@ -275,13 +275,23 @@ class DiscoveryManager: ObservableObject {
         self.attemptAutoReconnectToLastDevice()
     }
 
+    private var reconnectCheckInFlight = false
+
+    /// The port to check a discovered phone on. Its UDP presence carries no port (it arrives as 0, so the check always
+    /// failed and a phone found only over UDP was never reconnected); its wake-up server listens on 8888.
+    private static func reachablePort(_ device: DiscoveredDevice) -> Int {
+        device.port > 0 ? device.port : 8888
+    }
+
     private func attemptAutoReconnectToLastDevice() {
         guard AppState.shared.device == nil else { return }
         guard !UserDefaults.standard.isManuallyDisconnected else { return }
 
-        guard let lastDevice = QuickConnectManager.shared.getLastConnectedDevice(), !lastDevice.isBLE else { return }
+        // Any phone this Mac has been connected to, this network's first: a network new to the Mac has no record
+        let known = QuickConnectManager.shared.knownPhones()
+        guard !known.isEmpty else { return }
 
-        guard let candidate = discoveredDevices.first(where: { discovered in
+        guard let candidate = known.lazy.compactMap({ lastDevice in self.discoveredDevices.first(where: { discovered in
             let wifiIps = discovered.ips.filter { $0 != "Bluetooth LE" && $0 != "Nearby" && !$0.isEmpty }
             guard !wifiIps.isEmpty else { return false }
 
@@ -289,17 +299,22 @@ class DiscoveryManager: ObservableObject {
                 return lastDevice.deviceId == discovered.deviceId
             }
 
-            let clean1 = cleanName(lastDevice.name)
-            let clean2 = cleanName(discovered.name)
+            let clean1 = self.cleanName(lastDevice.name)
+            let clean2 = self.cleanName(discovered.name)
             return !clean1.isEmpty && !clean2.isEmpty && clean1 == clean2
-        }), let bestIP = candidate.ips.first(where: { $0 != "Bluetooth LE" && $0 != "Nearby" && !$0.isEmpty }) else { return }
+        }) }).first, let bestIP = candidate.ips.first(where: { $0 != "Bluetooth LE" && $0 != "Nearby" && !$0.isEmpty }) else { return }
 
         if let lastAttempt = lastDeviceReconnectAttemptAt,
            Date().timeIntervalSince(lastAttempt) < Self.lastDeviceReconnectCooldown {
             return
         }
 
-        verifyIPReachability(ip: bestIP, port: candidate.port) { [weak self] isReachable in
+        // One check at a time: discovery updates and the 10 s timer both call this, and two checks in flight both
+        // passed the cooldown and woke the phone twice
+        guard !reconnectCheckInFlight else { return }
+        reconnectCheckInFlight = true
+        verifyIPReachability(ip: bestIP, port: Self.reachablePort(candidate)) { [weak self] isReachable in
+            DispatchQueue.main.async { self?.reconnectCheckInFlight = false }
             guard let self = self, isReachable else { return }
             DispatchQueue.main.async {
                 guard AppState.shared.device == nil, !UserDefaults.standard.isManuallyDisconnected else { return }
