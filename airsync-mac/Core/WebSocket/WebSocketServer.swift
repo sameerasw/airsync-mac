@@ -197,11 +197,19 @@ class WebSocketServer: ObservableObject {
         startRetryWorkItem?.cancel()
         startRetryWorkItem = nil
         startRetryCount = 0
+        let known = activeSessions
         stopAllServers()
         activeSessions.removeAll()
         primarySessionID = nil
         stopPing()
         lock.unlock()
+        // Swifter closes only the sockets it has finished registering, so a session that connected
+        // just before could live on unknown to us, and the phone kept "Connected" forever.
+        // Closed here the phone notices and connects again. Off the lock and the main thread: a socket
+        // of a vanished peer can block.
+        if !known.isEmpty {
+            DispatchQueue.global(qos: .utility).async { known.forEach { $0.socket.close() } }
+        }
         DispatchQueue.main.async { AppState.shared.webSocketStatus = .stopped }
         stopNetworkMonitoring()
     }
@@ -358,6 +366,17 @@ class WebSocketServer: ObservableObject {
 
         print("[websocket] Scheduling server restart in 1.5 s…")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            // The phone often reconnects within these 1.5 s (its AirSync restarted, the network came
+            // back). Restarting then dropped that new session while its socket stayed open: the phone
+            // showed "Connected" and nothing went either way. A device that got in shows the server works.
+            self.lock.lock()
+            let reconnected = !self.activeSessions.isEmpty
+            if reconnected { self.isRestarting = false }
+            self.lock.unlock()
+            if reconnected {
+                print("[websocket] A device reconnected meanwhile - server restart skipped")
+                return
+            }
             self.stop()
             self.start(port: port)
 
