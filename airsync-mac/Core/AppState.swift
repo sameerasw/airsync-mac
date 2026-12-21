@@ -306,6 +306,7 @@ class AppState: ObservableObject {
         }
     }
     @Published var notifications: [Notification] = []
+    private var postedNIDs = Set<String>()
     @Published var activeMacIp: String? = nil
     @Published var callEvents: [CallEvent] = []
     private var callDurationTimer: AnyCancellable?
@@ -767,6 +768,7 @@ class AppState: ObservableObject {
         didSet {
             UserDefaults.standard.set(silenceAllNotifications, forKey: "silenceAllNotifications")
             if silenceAllNotifications {
+                postedNIDs.removeAll()
                 UNUserNotificationCenter.current().removeAllDeliveredNotifications()
                 UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
             }
@@ -991,6 +993,7 @@ class AppState: ObservableObject {
             withAnimation {
                 self.notifications.removeAll { $0.id == notif.id }
             }
+            self.postedNIDs.remove(notif.nid)
             if self.dismissNotif {
                 WebSocketServer.shared.dismissNotification(id: notif.nid)
             }
@@ -1003,6 +1006,7 @@ class AppState: ObservableObject {
             withAnimation {
                 self.notifications.removeAll { $0.nid == nid }
             }
+            self.postedNIDs.remove(nid)
             if self.dismissNotif {
                 WebSocketServer.shared.dismissNotification(id: nid)
             }
@@ -1229,6 +1233,7 @@ class AppState: ObservableObject {
             withAnimation {
                 self.notifications.removeAll { $0.id == notif.id }
             }
+            self.postedNIDs.remove(notif.nid)
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notif.nid])
         }
     }
@@ -1240,6 +1245,7 @@ class AppState: ObservableObject {
                     self.notifications.removeAll()
                 }
             }
+            self.postedNIDs.removeAll()
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         }
     }
@@ -1261,6 +1267,7 @@ class AppState: ObservableObject {
             self.isConnectionWeak = false
             self.activeMacIp = nil
             self.notifications.removeAll()
+            self.postedNIDs.removeAll()
             self.status = nil
             self.currentDeviceWallpaperBase64 = nil
             
@@ -1470,7 +1477,11 @@ class AppState: ObservableObject {
         }
         let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
         center.add(request) { error in
-            if let error = error { print("[state] (notification) Failed to post native notification: \(error)") }
+            if let error = error {
+                print("[state] (notification) Failed to post native notification: \(error)")
+                return
+            }
+            DispatchQueue.main.async { self.postedNIDs.insert(id) }
         }
     }
 
@@ -1496,20 +1507,25 @@ class AppState: ObservableObject {
 
     func syncWithSystemNotifications() {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
-            guard settings.authorizationStatus == .authorized else {
+            guard settings.authorizationStatus == .authorized,
+                  settings.notificationCenterSetting == .enabled else {
                 return
             }
-            UNUserNotificationCenter.current().getDeliveredNotifications { systemNotifs in
-                let systemNIDs = Set(systemNotifs.map { $0.request.identifier })
+            DispatchQueue.main.async {
+                let posted = self.postedNIDs
+                UNUserNotificationCenter.current().getDeliveredNotifications { systemNotifs in
+                    let systemNIDs = Set(systemNotifs.map { $0.request.identifier })
 
-                DispatchQueue.main.async {
-                    // Only sync notifications that were actually posted to system (non-silent)
-                    let currentSystemNIDs = Set(self.notifications.filter { $0.priority != "silent" }.map { $0.nid })
-                    let removedNIDs = currentSystemNIDs.subtracting(systemNIDs)
+                    DispatchQueue.main.async {
+                        let listedNIDs = Set(self.notifications.map { $0.nid })
+                        let removedNIDs = posted.intersection(self.postedNIDs)
+                            .intersection(listedNIDs)
+                            .subtracting(systemNIDs)
 
-                    for nid in removedNIDs {
-                        print("[state] (notification) System notification \(nid) was dismissed manually.")
-                        self.removeNotificationById(nid)
+                        for nid in removedNIDs {
+                            print("[state] (notification) System notification \(nid) was dismissed manually.")
+                            self.removeNotificationById(nid)
+                        }
                     }
                 }
             }

@@ -107,6 +107,7 @@
   "settings.mirroring.scrcpy.description": "scrcpy è un'integrazione affidabile inclusa in AirSync",
   "settings.mirroring.native.title": "Duplicazione nativa (BETA)",
   "settings.mirroring.native.description": "Il più simile possibile a Duplicazione iPhone XD. Basato su scrcpy. WIP",
+  "settings.mirroring.packageManager": "Package Manager",
   "settings.mirroring.defaultMode": "Modalità duplicazione Android",
   "settings.mirroring.desktop.defaultMode": "Modalità duplicazione desktop",
   "settings.mirroring.native.info": "Duplicazione nativa Android basata su scrcpy, per un'esperienza del tutto simile a Duplicazione iPhone. WIP. Puoi sempre fare clic destro sul pulsante di duplicazione per altre opzioni.",
