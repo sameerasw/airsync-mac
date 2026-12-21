@@ -248,18 +248,28 @@ class QuickConnectManager: ObservableObject {
         
         let macName = AppState.shared.myDevice?.name ?? "My Mac"
         
-        // Create wake-up message with current connection details (no auth key needed)
-        let wakeUpMessage = """
-        {
-            "type": "wakeUpRequest",
-            "data": {
-                "macIP": "\(finalIP)",
-                "macPort": \(finalPort),
-                "macName": "\(macName)",
-                "isPlus": \(AppState.shared.isPlus)
-            }
+        // Sealed with the shared key, which the phone verifies; the timestamp keeps a captured request from being
+        // replayed later. There is no plaintext copy: a phone that cannot open it ignores the request.
+        guard let key = WebSocketServer.shared.symmetricKey else {
+            print("[quick-connect] No shared key yet, cannot wake up the device")
+            DispatchQueue.main.async { self.connectingDeviceID = nil }
+            return
         }
-        """
+        let details: [String: Any] = [
+            "macIP": finalIP,
+            "macPort": Int(finalPort),
+            "macName": macName,
+            "isPlus": AppState.shared.isPlus,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
+        ]
+        guard let plain = try? JSONSerialization.data(withJSONObject: details),
+              let sealed = encryptData(plain, using: key),
+              let envelopeData = try? JSONSerialization.data(withJSONObject: ["type": "wakeUpRequest", "enc": sealed]),
+              let wakeUpMessage = String(data: envelopeData, encoding: .utf8) else {
+            print("[quick-connect] Could not build the wake-up message")
+            DispatchQueue.main.async { self.connectingDeviceID = nil }
+            return
+        }
         
         // Try to send HTTP POST request to the Android device
         await sendHTTPWakeUpRequest(to: device, message: wakeUpMessage)

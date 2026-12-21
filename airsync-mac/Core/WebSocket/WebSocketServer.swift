@@ -229,6 +229,14 @@ class WebSocketServer: ObservableObject {
 
                 guard let data = decryptedData, !data.isEmpty else { return }
 
+                if self.symmetricKey != nil {
+                    guard let nonce = ReplayGuard.nonce(ofBase64: text),
+                          ReplayGuard.shared.firstSighting(of: nonce) else {
+                        print("[websocket] Dropping replayed message")
+                        return
+                    }
+                }
+
                 self.lock.lock()
                 self.lastActivity[ObjectIdentifier(session)] = Date()
                 self.lock.unlock()
@@ -273,11 +281,10 @@ class WebSocketServer: ObservableObject {
                 let sessionCount = self.activeSessions.count
                 self.lock.unlock()
                 print("[websocket] Session \(sessionId) connected.")
-                
-                if self.primarySessionID == nil {
-                    self.primarySessionID = sessionId
-                }
-                
+
+                // The primary session is only assigned in handleDeviceHandshake, after a message from
+                // this socket has decrypted: an unauthenticated socket must not hold the slot.
+
                 if sessionCount == 1 {
                     MacRemoteManager.shared.startVolumeMonitoring()
                     self.startPing()
@@ -313,13 +320,12 @@ class WebSocketServer: ObservableObject {
     // MARK: - Crypto Helpers
     
     func loadOrGenerateSymmetricKey() {
-        let defaults = UserDefaults.standard
-        if let savedKey = defaults.string(forKey: "encryptionKey"),
+        if let savedKey = SecretValue.read("encryptionKey"),
            let keyData = Data(base64Encoded: savedKey) {
             symmetricKey = SymmetricKey(data: keyData)
         } else {
             let base64Key = generateSymmetricKey()
-            defaults.set(base64Key, forKey: "encryptionKey")
+            SecretValue.write(base64Key, for: "encryptionKey")
             if let keyData = Data(base64Encoded: base64Key) {
                 symmetricKey = SymmetricKey(data: keyData)
             }
@@ -327,7 +333,7 @@ class WebSocketServer: ObservableObject {
     }
 
     func resetSymmetricKey() {
-        UserDefaults.standard.removeObject(forKey: "encryptionKey")
+        SecretValue.remove("encryptionKey")
         loadOrGenerateSymmetricKey()
     }
 

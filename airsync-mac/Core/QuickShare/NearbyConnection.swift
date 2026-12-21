@@ -326,7 +326,7 @@ public class NearbyConnection{
 			guard payloadTransfer.hasPayloadChunk, chunk.hasOffset, chunk.hasFlags else { throw NearbyError.requiredFieldMissing("payloadTransfer.payloadChunk|offset|flags") }
 			if case .bytes = header.type{
 				let payloadID=header.id
-				if header.totalSize>InboundNearbyConnection.SANE_FRAME_LENGTH{
+				if header.totalSize<0 || header.totalSize>InboundNearbyConnection.SANE_FRAME_LENGTH{
 					payloadBuffers.removeValue(forKey: payloadID)
 					throw NearbyError.protocolError("Payload too large (\(header.totalSize) bytes)")
 				}

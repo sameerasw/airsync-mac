@@ -155,7 +155,8 @@ extension WebSocketServer {
                 UserDefaults.standard.set(base64, forKey: "lastCachedWallpaperBase64")
                 
                 // Save wallpaper to disk for DeviceCard
-                if let id = dict["id"] as? String,
+                if let rawId = dict["id"] as? String,
+                   let id = SafeFileName.identifier(rawId),
                    let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) {
                     DispatchQueue.global(qos: .background).async {
                         do {
@@ -245,8 +246,9 @@ extension WebSocketServer {
             }
 
             if let bleToken = dict["bleAuthToken"] as? String {
-                let oldToken = UserDefaults.standard.string(forKey: "bleAuthToken")
-                UserDefaults.standard.set(bleToken, forKey: "bleAuthToken")
+                let oldToken = SecretValue.read("bleAuthToken")
+                SecretValue.write(bleToken, for: "bleAuthToken")
+                UserDefaults.standard.set(dict["bleAuthVersion"] as? Int ?? 1, forKey: "bleAuthVersion")
                 print("[websocket] Received BLE auth token")
                 
                 // If token changed or was new, and BLE is enabled, we might want to reconnect
@@ -468,8 +470,9 @@ extension WebSocketServer {
                     if let range = cleaned.range(of: "base64,") { cleaned = String(cleaned[range.upperBound...]) }
 
                     var iconPath: String? = nil
-                    if let data = Data(base64Encoded: cleaned), !cleaned.isEmpty {
-                        let fileURL = appIconsDirectory().appendingPathComponent("\(package).png")
+                    if let data = Data(base64Encoded: cleaned), !cleaned.isEmpty,
+                       let safePackage = SafeFileName.identifier(package) {
+                        let fileURL = appIconsDirectory().appendingPathComponent("\(safePackage).png")
                         do {
                             try data.write(to: fileURL, options: .atomic)
                             iconPath = fileURL.path
