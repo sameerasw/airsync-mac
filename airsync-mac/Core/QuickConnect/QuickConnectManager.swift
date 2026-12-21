@@ -248,24 +248,23 @@ class QuickConnectManager: ObservableObject {
         
         let macName = AppState.shared.myDevice?.name ?? "My Mac"
         
-        // The details go in the clear for phones that predate sealed wake-ups, and again sealed with the shared
-        // key, which a phone can verify. The timestamp keeps a captured request from being replayed later.
+        // Sealed with the shared key, which the phone verifies; the timestamp keeps a captured request from being
+        // replayed later. There is no plaintext copy: a phone that cannot open it ignores the request.
+        guard let key = WebSocketServer.shared.symmetricKey else {
+            print("[quick-connect] No shared key yet, cannot wake up the device")
+            DispatchQueue.main.async { self.connectingDeviceID = nil }
+            return
+        }
         let details: [String: Any] = [
             "macIP": finalIP,
             "macPort": Int(finalPort),
             "macName": macName,
-            "isPlus": AppState.shared.isPlus
+            "isPlus": AppState.shared.isPlus,
+            "ts": Int(Date().timeIntervalSince1970 * 1000)
         ]
-        var envelope: [String: Any] = ["type": "wakeUpRequest", "data": details]
-        if let key = WebSocketServer.shared.symmetricKey {
-            var sealedDetails = details
-            sealedDetails["ts"] = Int(Date().timeIntervalSince1970 * 1000)
-            if let plain = try? JSONSerialization.data(withJSONObject: sealedDetails),
-               let sealed = encryptData(plain, using: key) {
-                envelope["enc"] = sealed
-            }
-        }
-        guard let envelopeData = try? JSONSerialization.data(withJSONObject: envelope),
+        guard let plain = try? JSONSerialization.data(withJSONObject: details),
+              let sealed = encryptData(plain, using: key),
+              let envelopeData = try? JSONSerialization.data(withJSONObject: ["type": "wakeUpRequest", "enc": sealed]),
               let wakeUpMessage = String(data: envelopeData, encoding: .utf8) else {
             print("[quick-connect] Could not build the wake-up message")
             DispatchQueue.main.async { self.connectingDeviceID = nil }

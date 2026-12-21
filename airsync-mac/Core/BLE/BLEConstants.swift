@@ -40,7 +40,7 @@ struct BLEConstants {
     static let authSuccess: UInt8 = 0x01
     static let authFailed: UInt8 = 0x00
 
-    // Challenge-response auth (bleAuthVersion 2); a bare token write is the older, replayable scheme
+    // Challenge-response auth (bleAuthVersion 2); a bare token write is no longer used
     static let authHello: UInt8 = 0x02
     static let authProof: UInt8 = 0x03
     static let authNonceBytes = 16

@@ -454,22 +454,23 @@ extension BLECentralManager: CBPeripheralDelegate {
     private func attemptAuthentication() {
         guard connectionStatus == .connected else { return }
         let token = SecretValue.read("bleAuthToken") ?? ""
-        if !token.isEmpty, let data = token.data(using: .utf8) {
+        if !token.isEmpty {
             print("[BLE] Attempting authentication...")
-            if UserDefaults.standard.integer(forKey: "bleAuthVersion") >= 2 {
-                // The phone supports challenge-response: the token itself is never sent, and there is no
-                // fallback to it (a peripheral that refuses must not be handed the token)
-                var nonce = Data(count: BLEConstants.authNonceBytes)
-                let status = nonce.withUnsafeMutableBytes {
-                    SecRandomCopyBytes(kSecRandomDefault, BLEConstants.authNonceBytes, $0.baseAddress!)
-                }
-                guard status == errSecSuccess else { disconnect(); return }
-                pendingClientNonce = nonce
-                pendingServerNonce = nil
-                write(characteristicUUID: BLEConstants.charAuthToken, data: Data([BLEConstants.authHello]) + nonce)
-            } else {
-                write(characteristicUUID: BLEConstants.charAuthToken, data: data)
+            // Challenge-response only: the token itself is never sent, so there is nothing to replay and no
+            // fallback for a peripheral to ask for it. A phone from before this scheme has to be updated.
+            guard UserDefaults.standard.integer(forKey: "bleAuthVersion") >= 2 else {
+                print("[BLE] The phone's AirSync is too old for secure Bluetooth login. Update it and connect once over Wi-Fi.")
+                disconnect()
+                return
             }
+            var nonce = Data(count: BLEConstants.authNonceBytes)
+            let status = nonce.withUnsafeMutableBytes {
+                SecRandomCopyBytes(kSecRandomDefault, BLEConstants.authNonceBytes, $0.baseAddress!)
+            }
+            guard status == errSecSuccess else { disconnect(); return }
+            pendingClientNonce = nonce
+            pendingServerNonce = nil
+            write(characteristicUUID: BLEConstants.charAuthToken, data: Data([BLEConstants.authHello]) + nonce)
         } else {
             print("[BLE] Auth token is empty, skipping auth and disconnecting because they have never paired")
             disconnect()
