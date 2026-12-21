@@ -19,6 +19,15 @@ struct MirroringSetupView: View {
     @State private var brewAvailable = false
     @State private var installingPackage: String? = nil
     @State private var installLog: String = ""
+    @AppStorage(PackageManager.storageKey) private var packageManagerRaw = PackageManager.homebrew.rawValue
+
+    private var mediaControlMissing: Bool {
+        !mediaControlAvailable && packageManager == .homebrew
+    }
+
+    private var packageManager: PackageManager {
+        PackageManager(rawValue: packageManagerRaw) ?? .homebrew
+    }
 
     var body: some View {
         VStack(spacing: 20) {
@@ -41,6 +50,24 @@ struct MirroringSetupView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: 500)
+
+                    HStack {
+                        Text(L("settings.mirroring.packageManager"))
+                        Spacer()
+                        Picker("", selection: $packageManagerRaw) {
+                            ForEach(PackageManager.allCases) { manager in
+                                Text(manager.displayName).tag(manager.rawValue)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                    }
+                    .frame(maxWidth: 500)
+                    .onChange(of: packageManagerRaw) { _, _ in
+                        checking = true
+                        checkDependencies()
+                    }
 
                     if checking {
                         ProgressView("Checking for ADB, scrcpy, and media-control...")
@@ -67,9 +94,9 @@ struct MirroringSetupView: View {
                                 }
                             }
 
-                            if !adbAvailable || !scrcpyAvailable || !mediaControlAvailable {
+                            if !adbAvailable || !scrcpyAvailable || mediaControlMissing {
                                 // If ALL three missing and brew is not available, guide to Homebrew website.
-                                if !brewAvailable && !adbAvailable && !scrcpyAvailable && !mediaControlAvailable {
+                                if !brewAvailable && !adbAvailable && !scrcpyAvailable && !mediaControlAvailable && packageManager == .homebrew {
                                     VStack(spacing: 12) {
                                         Text("Homebrew not found")
                                             .font(.headline)
@@ -103,7 +130,7 @@ struct MirroringSetupView: View {
                                     }
                                     .transition(.identity)
                                 } else {
-                                    Text("Install with Homebrew or copy these commands:")
+                                    Text("Install with \(packageManager.displayName) or copy these commands:")
                                         .font(.body)
                                         .foregroundStyle(.secondary)
                                         .multilineTextAlignment(.center)
@@ -114,19 +141,19 @@ struct MirroringSetupView: View {
                                         if !adbAvailable {
                                             installRow(
                                                 title: "android-platform-tools",
-                                                command: "brew install android-platform-tools"
+                                                command: packageManager.installCommand(for: "android-platform-tools")
                                             )
                                         }
                                         if !scrcpyAvailable {
                                             installRow(
                                                 title: "scrcpy",
-                                                command: "brew install scrcpy"
+                                                command: packageManager.installCommand(for: "scrcpy")
                                             )
                                         }
-                                        if !mediaControlAvailable {
+                                        if mediaControlMissing {
                                             installRow(
                                                 title: "media-control",
-                                                command: "brew install media-control"
+                                                command: packageManager.installCommand(for: "media-control")
                                             )
                                         }
                                     }
@@ -206,11 +233,12 @@ struct MirroringSetupView: View {
     }
 
     private func checkDependencies() {
+        let manager = packageManager
         DispatchQueue.global(qos: .background).async {
             let adbFound = ADBConnector.findExecutable(named: "adb", fallbackPaths: ADBConnector.possibleADBPaths) != nil
             let scrcpyFound = ADBConnector.findExecutable(named: "scrcpy", fallbackPaths: ADBConnector.possibleScrcpyPaths) != nil
-            let mediaFound = ADBConnector.findExecutable(named: "media-control", fallbackPaths: ["/opt/homebrew/bin/media-control", "/usr/local/bin/media-control"]) != nil
-            let brewFound = ADBConnector.findExecutable(named: "brew", fallbackPaths: ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]) != nil
+            let mediaFound = ADBConnector.findExecutable(named: "media-control", fallbackPaths: NowPlayingCLI.possibleMediaControlPaths) != nil
+            let brewFound = ADBConnector.findExecutable(named: manager.binaryName, fallbackPaths: manager.managerPaths) != nil
 
             // let scrcpyFound = false
 
@@ -233,7 +261,7 @@ struct MirroringSetupView: View {
                     .foregroundColor(.primary)
                     .textSelection(.enabled)
                 Spacer()
-                if brewAvailable {
+                if brewAvailable && packageManager.canInstallInApp {
                     GlassButtonView(
                         label: "Install",
                         systemImage: "square.and.arrow.down",

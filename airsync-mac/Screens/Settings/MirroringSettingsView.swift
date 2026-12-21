@@ -18,6 +18,7 @@ struct MirroringSettingsView: View {
     @AppStorage("continueApp") private var continueApp = false
     @AppStorage("directKeyInput") private var directKeyInput = true
     @AppStorage("scrcpyDesktopDpi") private var scrcpyDesktopDpi = ""
+    @AppStorage(PackageManager.storageKey) private var packageManagerRaw = PackageManager.homebrew.rawValue
 
     @State private var tempBitrate: Double = 4.00
     @State private var tempResolution: Double = 1200.00
@@ -208,7 +209,22 @@ struct MirroringSettingsView: View {
             .padding()
             .glassBoxIfAvailable(radius: 18)
 
-            
+            HStack {
+                Label(L("settings.mirroring.packageManager"), systemImage: "shippingbox")
+                Spacer()
+                Picker("", selection: $packageManagerRaw) {
+                    ForEach(PackageManager.allCases) { manager in
+                        Text(manager.displayName).tag(manager.rawValue)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .controlSize(.large)
+                .fixedSize()
+            }
+            .padding()
+            .glassBoxIfAvailable(radius: 18)
+
             androidMirroringSection
 
             headerSection(title: L("settings.mirroring.appMirroring"), icon: "apps.iphone.badge.plus")
