@@ -1,6 +1,7 @@
 import Foundation
 import CoreBluetooth
 import Combine
+import CryptoKit
 
 class BLECentralManager: NSObject, ObservableObject {
     static let shared = BLECentralManager()
@@ -13,6 +14,8 @@ class BLECentralManager: NSObject, ObservableObject {
     private var discoveredServices: Set<CBUUID> = []
     private var requestedServices: Set<CBUUID> = []
     private var hasAttemptedAuth = false
+    private var pendingClientNonce: Data?
+    private var pendingServerNonce: Data?
     private let expectedServiceCount = 4
     
     @Published var connectionStatus: BLEConnectionStatus = .disconnected
@@ -142,6 +145,8 @@ class BLECentralManager: NSObject, ObservableObject {
         watchdogTimer?.invalidate()
         watchdogTimer = nil
         isManuallyDisconnected = true
+        pendingClientNonce = nil
+        pendingServerNonce = nil
         
         if let peripheral = discoveredPeripheral {
             peripheral.delegate = nil
@@ -179,7 +184,7 @@ class BLECentralManager: NSObject, ObservableObject {
     }
     
     var discoveredBLEDevices: [DiscoveredDevice] {
-        let token = UserDefaults.standard.string(forKey: "bleAuthToken") ?? ""
+        let token = SecretValue.read("bleAuthToken") ?? ""
         if token.isEmpty {
             return []
         }
@@ -198,7 +203,7 @@ class BLECentralManager: NSObject, ObservableObject {
     }
     
     func connectManually(toUuid uuidStr: String) {
-        let token = UserDefaults.standard.string(forKey: "bleAuthToken") ?? ""
+        let token = SecretValue.read("bleAuthToken") ?? ""
         if token.isEmpty {
             print("[BLE] Cannot connect manually: Devices have never been paired via QR/Wi-Fi before.")
             return
@@ -289,7 +294,7 @@ extension BLECentralManager: CBCentralManagerDelegate {
                 return
             }
             
-            let token = UserDefaults.standard.string(forKey: "bleAuthToken") ?? ""
+            let token = SecretValue.read("bleAuthToken") ?? ""
             if token.isEmpty {
                 return
             }
@@ -448,16 +453,111 @@ extension BLECentralManager: CBPeripheralDelegate {
     
     private func attemptAuthentication() {
         guard connectionStatus == .connected else { return }
-        let token = UserDefaults.standard.string(forKey: "bleAuthToken") ?? ""
-        if !token.isEmpty, let data = token.data(using: .utf8) {
+        let token = SecretValue.read("bleAuthToken") ?? ""
+        if !token.isEmpty {
             print("[BLE] Attempting authentication...")
-            write(characteristicUUID: BLEConstants.charAuthToken, data: data)
+            // Challenge-response only: the token itself is never sent, so there is nothing to replay and no
+            // fallback for a peripheral to ask for it. A phone from before this scheme has to be updated.
+            guard UserDefaults.standard.integer(forKey: "bleAuthVersion") >= 2 else {
+                print("[BLE] The phone's AirSync is too old for secure Bluetooth login. Update it and connect once over Wi-Fi.")
+                disconnect()
+                return
+            }
+            var nonce = Data(count: BLEConstants.authNonceBytes)
+            let status = nonce.withUnsafeMutableBytes {
+                SecRandomCopyBytes(kSecRandomDefault, BLEConstants.authNonceBytes, $0.baseAddress!)
+            }
+            guard status == errSecSuccess else { disconnect(); return }
+            pendingClientNonce = nonce
+            pendingServerNonce = nil
+            write(characteristicUUID: BLEConstants.charAuthToken, data: Data([BLEConstants.authHello]) + nonce)
         } else {
             print("[BLE] Auth token is empty, skipping auth and disconnecting because they have never paired")
             disconnect()
         }
     }
     
+    private func continueChallenge(with data: Data) {
+        guard let clientNonce = pendingClientNonce,
+              let tokenData = SecretValue.read("bleAuthToken")?.data(using: .utf8) else {
+            failChallenge()
+            return
+        }
+        let proofSize = BLEConstants.authProofBytes
+        if pendingServerNonce == nil {
+            guard data.count == 1 + BLEConstants.authNonceBytes, data.first == BLEConstants.authHello else {
+                failChallenge()
+                return
+            }
+            let serverNonce = Data(data.dropFirst())
+            pendingServerNonce = serverNonce
+            let proof = Self.authProof(label: "C", token: tokenData, clientNonce: clientNonce, serverNonce: serverNonce)
+            write(characteristicUUID: BLEConstants.charAuthToken, data: Data([BLEConstants.authProof]) + proof)
+            return
+        }
+        guard let serverNonce = pendingServerNonce,
+              data.count == 1 + proofSize, data.first == BLEConstants.authSuccess else {
+            failChallenge()
+            return
+        }
+        // The phone proves it knows the token too, so a look-alike peripheral cannot just say "success"
+        let expected = Self.authProof(label: "S", token: tokenData, clientNonce: clientNonce, serverNonce: serverNonce)
+        let received = Data(data.dropFirst())
+        let matches = zip(expected, received).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
+        pendingClientNonce = nil
+        pendingServerNonce = nil
+        if matches {
+            completeAuthentication()
+        } else {
+            failChallenge()
+        }
+    }
+
+    private func failChallenge() {
+        print("[BLE] Auth Failed!")
+        pendingClientNonce = nil
+        pendingServerNonce = nil
+        connectionStatus = .connected
+    }
+
+    private static func authProof(label: Character, token: Data, clientNonce: Data, serverNonce: Data) -> Data {
+        var message = Data(label.asciiValue.map { [$0] } ?? [])
+        message.append(clientNonce)
+        message.append(serverNonce)
+        let code = HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: token))
+        return Data(code.prefix(BLEConstants.authProofBytes))
+    }
+
+    private func completeAuthentication() {
+        print("[BLE] Auth Success!")
+        connectionStatus = .authenticated
+        let rawName = discoveredPeripheral?.name
+        let devName = AppState.getPreferredDeviceName(fallback: rawName)
+        connectedDeviceName = devName
+        
+        let bleDeviceId = discoveredPeripheral?.identifier.uuidString ?? ""
+        DispatchQueue.main.async {
+            if AppState.shared.device == nil || AppState.shared.device?.isBLE == true {
+                AppState.shared.device = Device(
+                    name: devName,
+                    ipAddress: "BLE",
+                    port: 0,
+                    version: "1.0",
+                    adbPorts: [],
+                    deviceId: bleDeviceId
+                )
+            }
+        }
+        
+        // Immediately notify Android of Mac status
+        WebSocketServer.shared.sendMacStatusOverBLE()
+        
+        // Also trigger a status update (which includes current media info)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            MacInfoSyncManager.shared.forceRefresh()
+        }
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         if let error = error {
             print("[BLE] Error updating value for characteristic \(characteristic.uuid): \(error.localizedDescription)")
@@ -468,34 +568,12 @@ extension BLECentralManager: CBPeripheralDelegate {
         
         switch characteristic.uuid {
         case BLEConstants.charAuthResult:
+            if pendingClientNonce != nil {
+                continueChallenge(with: data)
+                return
+            }
             if data.first == BLEConstants.authSuccess {
-                print("[BLE] Auth Success!")
-                connectionStatus = .authenticated
-                let rawName = discoveredPeripheral?.name
-                let devName = AppState.getPreferredDeviceName(fallback: rawName)
-                connectedDeviceName = devName
-                
-                let bleDeviceId = discoveredPeripheral?.identifier.uuidString ?? ""
-                DispatchQueue.main.async {
-                    if AppState.shared.device == nil || AppState.shared.device?.isBLE == true {
-                        AppState.shared.device = Device(
-                            name: devName,
-                            ipAddress: "BLE",
-                            port: 0,
-                            version: "1.0",
-                            adbPorts: [],
-                            deviceId: bleDeviceId
-                        )
-                    }
-                }
-                
-                // Immediately notify Android of Mac status
-                WebSocketServer.shared.sendMacStatusOverBLE()
-                
-                // Also trigger a status update (which includes current media info)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    MacInfoSyncManager.shared.forceRefresh()
-                }
+                completeAuthentication()
             } else {
                 print("[BLE] Auth Failed!")
                 connectionStatus = .connected // Revert to connected but not auth

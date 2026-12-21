@@ -40,6 +40,10 @@ enum KeychainStorage {
         }
     }
 
+    static func remove(for key: String) {
+        SecItemDelete(baseQuery(for: key) as CFDictionary)
+    }
+
     private static func baseQuery(for key: String) -> [String: Any] {
         var query: [String: Any] = [:]
         query[kSecClass as String] = kSecClassGenericPassword
