@@ -273,11 +273,10 @@ class WebSocketServer: ObservableObject {
                 let sessionCount = self.activeSessions.count
                 self.lock.unlock()
                 print("[websocket] Session \(sessionId) connected.")
-                
-                if self.primarySessionID == nil {
-                    self.primarySessionID = sessionId
-                }
-                
+
+                // The primary session is only assigned in handleDeviceHandshake, after a message from
+                // this socket has decrypted: an unauthenticated socket must not hold the slot.
+
                 if sessionCount == 1 {
                     MacRemoteManager.shared.startVolumeMonitoring()
                     self.startPing()
