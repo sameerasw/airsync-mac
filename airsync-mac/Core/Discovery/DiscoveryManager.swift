@@ -359,7 +359,7 @@ class DiscoveryManager: ObservableObject {
         let cooldown = min(Self.routerProbeCooldown * pow(2, Double(min(routerProbeMisses, 3))), Self.routerProbeCooldownMax)
         if !force, let last = routerProbeAt, Date().timeIntervalSince(last) < cooldown { return }
         guard let router = Self.primaryRouter() else { noteRouterProbe("no Wi-Fi or Ethernet router"); return }
-        guard let known = QuickConnectManager.shared.knownPhones().first else {
+        guard !QuickConnectManager.shared.knownPhones().isEmpty else {
             noteRouterProbe("no paired phone known"); return
         }
         routerProbeAt = Date()
@@ -385,9 +385,7 @@ class DiscoveryManager: ObservableObject {
                 self.routerProbeMisses = 0
                 self.noteRouterProbe("router \(router) is the phone")
                 print("[DiscoveryManager] The network's router \(router) is an AirSync phone (its hotspot): waking it")
-                QuickConnectManager.shared.connect(to: DiscoveredDevice(
-                    deviceId: known.deviceId, name: known.name, ips: [router], port: 8888,
-                    type: "android", lastSeen: Date(), discoverySource: .udp))
+                QuickConnectManager.shared.wakeUp(atAddress: router)
             }
         }.resume()
     }

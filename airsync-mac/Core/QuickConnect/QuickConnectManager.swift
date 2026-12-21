@@ -153,6 +153,15 @@ class QuickConnectManager: ObservableObject {
         }
     }
 
+    /// Wakes whatever AirSync phone answers at this address, without recording anything in the device history: who it
+    /// is only becomes known when it connects and introduces itself.
+    func wakeUp(atAddress ip: String) {
+        let target = Device(name: "", ipAddress: ip, port: 0, version: "Unknown", adbPorts: [], deviceId: "")
+        Task {
+            await sendWakeUpRequest(to: target)
+        }
+    }
+
     /// Attempts to wake up and reconnect to the last connected device
     func wakeUpLastConnectedDevice() {
         guard let lastDevice = getLastConnectedDevice() else {
