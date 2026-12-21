@@ -17,20 +17,18 @@ struct WiredADBDevice: Hashable, Identifiable {
 struct ADBConnector {
 
     // Potential fallback paths
-    static let possibleADBPaths: [String] = {
+    static var possibleADBPaths: [String] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return [
-            "\(home)/Library/Android/sdk/platform-tools/adb",
-            "/opt/homebrew/bin/adb",
-            "/usr/local/bin/adb"
-        ]
-    }()
-    static let possibleScrcpyPaths = [
-        "/opt/scrcpy/scrcpy",
-        "/opt/homebrew/bin/scrcpy",
-        "/usr/local/bin/scrcpy"
-    ]
-    
+        return PackageManager.searchPaths(for: "adb") + ["\(home)/Library/Android/sdk/platform-tools/adb"]
+    }
+    static var possibleScrcpyPaths: [String] {
+        ["/opt/scrcpy/scrcpy"] + PackageManager.searchPaths(for: "scrcpy")
+    }
+    static var possiblePackageManagerPaths: [String] {
+        let current = PackageManager.current
+        return (current.managerPaths + PackageManager.allCases.filter { $0 != current }.flatMap(\.managerPaths))
+    }
+
     // Flag to prevent concurrent connection attempts
     private static var isConnecting = false
     private static let connectionLock = NSLock()

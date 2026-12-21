@@ -10,11 +10,9 @@ import Foundation
 class NowPlayingCLI {
     static let shared = NowPlayingCLI()
 
-    // Potential fallback paths for Apple Silicon and Intel Homebrew
-    static let possibleMediaControlPaths = [
-        "/opt/homebrew/bin/media-control", // Apple Silicon Homebrew
-        "/usr/local/bin/media-control"     // Intel Homebrew
-    ]
+    static var possibleMediaControlPaths: [String] {
+        PackageManager.searchPaths(for: "media-control")
+    }
 
     // Cache resolved path to avoid repeated lookups
     private var cachedPath: String?
@@ -38,7 +36,7 @@ class NowPlayingCLI {
             }
         }
 
-        let envPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin"
+        let envPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin"
         let dirs = envPath.components(separatedBy: ":")
         for dir in dirs {
             let fullPath = (dir as NSString).appendingPathComponent(name)
