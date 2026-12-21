@@ -1349,7 +1349,7 @@ class AppState: ObservableObject {
         }
     }
 
-    func addNotification(_ notif: Notification) {
+    func addNotification(_ notif: Notification, existing: Bool = false) {
         DispatchQueue.main.async {
             var contentChanged = true
             withAnimation {
@@ -1362,7 +1362,7 @@ class AppState: ObservableObject {
                 }
             }
             let isAppSilentOnMac = UserDefaults.standard.appSilentNotifications[notif.package] ?? false
-            if notif.priority != "silent" && !isAppSilentOnMac && contentChanged {
+            if !existing && notif.priority != "silent" && !isAppSilentOnMac && contentChanged {
                 var appIcon: NSImage? = nil
                 if let iconPath = self.androidApps[notif.package]?.iconUrl {
                     appIcon = NSImage(contentsOfFile: iconPath)
