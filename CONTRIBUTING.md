@@ -14,7 +14,7 @@ This ensures that the project remains open for personal use but protected agains
 
 ## Guidelines
 
-- Make pull requests to the `main` or `dev` branch.
+- Make pull requests to the `develop` branch.
 - Include clear commit messages.
 - Respect project structure and coding standards.
 - If you're submitting a new feature, consider opening an issue to discuss it first.
