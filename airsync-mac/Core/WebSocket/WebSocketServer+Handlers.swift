@@ -246,8 +246,9 @@ extension WebSocketServer {
             }
 
             if let bleToken = dict["bleAuthToken"] as? String {
-                let oldToken = UserDefaults.standard.string(forKey: "bleAuthToken")
-                UserDefaults.standard.set(bleToken, forKey: "bleAuthToken")
+                let oldToken = SecretValue.read("bleAuthToken")
+                SecretValue.write(bleToken, for: "bleAuthToken")
+                UserDefaults.standard.set(dict["bleAuthVersion"] as? Int ?? 1, forKey: "bleAuthVersion")
                 print("[websocket] Received BLE auth token")
                 
                 // If token changed or was new, and BLE is enabled, we might want to reconnect
