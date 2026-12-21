@@ -284,6 +284,7 @@ extension WebSocketServer {
             let progressMax = dict["progressMax"] as? Int
             let progressIndeterminate = dict["progressIndeterminate"] as? Bool
             let ongoing = dict["ongoing"] as? Bool
+            let existing = dict["existing"] as? Bool ?? false
             
             let notif = Notification(
                 title: title,
@@ -299,7 +300,7 @@ extension WebSocketServer {
                 ongoing: ongoing
             )
             DispatchQueue.main.async {
-                AppState.shared.addNotification(notif)
+                AppState.shared.addNotification(notif, existing: existing)
             }
         }
     }

@@ -37,6 +37,17 @@ class QuickConnectManager: ObservableObject {
         return lastConnectedDevices[currentIP]
     }
     
+    /// Phones this Mac has been connected to over Wi-Fi on any network, this network's first. A network new to the Mac
+    /// (a phone's hotspot gets a new subnet every time) has no record of its own, yet its phone is one of these.
+    func knownPhones() -> [Device] {
+        var phones: [Device] = []
+        if let here = getLastConnectedDevice(), !here.isBLE { phones.append(here) }
+        for d in lastConnectedDevices.values where !d.isBLE && !phones.contains(where: { $0.deviceId == d.deviceId && $0.name == d.name }) {
+            phones.append(d)
+        }
+        return phones
+    }
+
     /// Saves a device as the last connected for the current network
     func saveLastConnectedDevice(_ device: Device) {
         guard let currentMacIP = getCurrentMacIP() else {
@@ -57,6 +68,17 @@ class QuickConnectManager: ObservableObject {
                 }
             }
             
+            var device = device
+            // The phone reports its own address; over its own hotspot it names its mobile-data one, which this Mac
+            // cannot reach. Such an address does not replace a reachable one already recorded for this phone here.
+            if !isBLE, let existing = self.lastConnectedDevices[currentMacIP], !existing.isBLE,
+               existing.deviceId == device.deviceId, existing.ipAddress != device.ipAddress,
+               !DiscoveryManager.shared.isIPOnLocalNetwork(device.ipAddress),
+               DiscoveryManager.shared.isIPOnLocalNetwork(existing.ipAddress) {
+                print("[quick-connect] \(device.name) reports \(device.ipAddress), not on this Mac's networks: keeping \(existing.ipAddress)")
+                device = Device(name: device.name, ipAddress: existing.ipAddress, port: device.port, version: device.version,
+                                adbPorts: device.adbPorts, deviceId: device.deviceId)
+            }
             self.lastConnectedDevices[currentMacIP] = device
             self.saveDeviceHistoryToDisk()
             print("[quick-connect] Saved last connected device for network \(currentMacIP): \(device.name) (\(device.ipAddress))")
@@ -128,6 +150,15 @@ class QuickConnectManager: ObservableObject {
         
         Task {
             await sendWakeUpRequest(to: device)
+        }
+    }
+
+    /// Wakes whatever AirSync phone answers at this address, without recording anything in the device history: who it
+    /// is only becomes known when it connects and introduces itself.
+    func wakeUp(atAddress ip: String) {
+        let target = Device(name: "", ipAddress: ip, port: 0, version: "Unknown", adbPorts: [], deviceId: "")
+        Task {
+            await sendWakeUpRequest(to: target)
         }
     }
 

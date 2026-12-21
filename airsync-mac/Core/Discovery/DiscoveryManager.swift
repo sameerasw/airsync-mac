@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import Network
+import SystemConfiguration
 
 class DiscoveryManager: ObservableObject {
     static let shared = DiscoveryManager()
@@ -88,7 +89,7 @@ class DiscoveryManager: ObservableObject {
         }
 
         // Verify TCP reachability over Wi-Fi socket before exposing to UI or auto-switching
-        verifyIPReachability(ip: bestIP, port: detected.port) { [weak self] isReachable in
+        verifyIPReachability(ip: bestIP, port: Self.reachablePort(detected)) { [weak self] isReachable in
             guard let self = self else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
@@ -117,7 +118,7 @@ class DiscoveryManager: ObservableObject {
                                 return
                             }
 
-                            self.verifyIPReachability(ip: targetIP, port: targetDevice.port) { isStillReachable in
+                            self.verifyIPReachability(ip: targetIP, port: Self.reachablePort(targetDevice)) { isStillReachable in
                                 guard isStillReachable else {
                                     print("[DiscoveryManager] Wi-Fi device socket closed before auto-switch. Cancelling switch.")
                                     return
@@ -275,13 +276,23 @@ class DiscoveryManager: ObservableObject {
         self.attemptAutoReconnectToLastDevice()
     }
 
+    private var reconnectCheckInFlight = false
+
+    /// The port to check a discovered phone on. Its UDP presence carries no port (it arrives as 0, so the check always
+    /// failed and a phone found only over UDP was never reconnected); its wake-up server listens on 8888.
+    private static func reachablePort(_ device: DiscoveredDevice) -> Int {
+        device.port > 0 ? device.port : 8888
+    }
+
     private func attemptAutoReconnectToLastDevice() {
         guard AppState.shared.device == nil else { return }
         guard !UserDefaults.standard.isManuallyDisconnected else { return }
 
-        guard let lastDevice = QuickConnectManager.shared.getLastConnectedDevice(), !lastDevice.isBLE else { return }
+        // Any phone this Mac has been connected to, this network's first: a network new to the Mac has no record
+        let known = QuickConnectManager.shared.knownPhones()
+        guard !known.isEmpty else { return }
 
-        guard let candidate = discoveredDevices.first(where: { discovered in
+        guard let candidate = known.lazy.compactMap({ lastDevice in self.discoveredDevices.first(where: { discovered in
             let wifiIps = discovered.ips.filter { $0 != "Bluetooth LE" && $0 != "Nearby" && !$0.isEmpty }
             guard !wifiIps.isEmpty else { return false }
 
@@ -289,17 +300,22 @@ class DiscoveryManager: ObservableObject {
                 return lastDevice.deviceId == discovered.deviceId
             }
 
-            let clean1 = cleanName(lastDevice.name)
-            let clean2 = cleanName(discovered.name)
+            let clean1 = self.cleanName(lastDevice.name)
+            let clean2 = self.cleanName(discovered.name)
             return !clean1.isEmpty && !clean2.isEmpty && clean1 == clean2
-        }), let bestIP = candidate.ips.first(where: { $0 != "Bluetooth LE" && $0 != "Nearby" && !$0.isEmpty }) else { return }
+        }) }).first, let bestIP = candidate.ips.first(where: { $0 != "Bluetooth LE" && $0 != "Nearby" && !$0.isEmpty }) else { return }
 
         if let lastAttempt = lastDeviceReconnectAttemptAt,
            Date().timeIntervalSince(lastAttempt) < Self.lastDeviceReconnectCooldown {
             return
         }
 
-        verifyIPReachability(ip: bestIP, port: candidate.port) { [weak self] isReachable in
+        // One check at a time: discovery updates and the 10 s timer both call this, and two checks in flight both
+        // passed the cooldown and woke the phone twice
+        guard !reconnectCheckInFlight else { return }
+        reconnectCheckInFlight = true
+        verifyIPReachability(ip: bestIP, port: Self.reachablePort(candidate)) { [weak self] isReachable in
+            DispatchQueue.main.async { self?.reconnectCheckInFlight = false }
             guard let self = self, isReachable else { return }
             DispatchQueue.main.async {
                 guard AppState.shared.device == nil, !UserDefaults.standard.isManuallyDisconnected else { return }
@@ -310,6 +326,78 @@ class DiscoveryManager: ObservableObject {
         }
     }
     
+    // MARK: - The phone's own hotspot
+
+    /// On the phone's own hotspot the phone is the network's router and Android does not announce AirSync there over
+    /// Bonjour. Its wake-up server is recognised by its answer to a plain GET (405 with this message); then it is woken
+    /// like a discovered phone. A router that is not the phone never gets a wake-up.
+    private static let routerProbeCooldown: TimeInterval = 20
+    private static let routerProbeCooldownMax: TimeInterval = 120
+    private static let wakeServerSignature = "Method not allowed or path not found"
+    private var routerProbeAt: Date?
+    /// Grows while the router keeps not being the phone (20, 40, 80, 120 s); a network change starts it over.
+    private var routerProbeMisses = 0
+    private var routerProbeNote = ""
+
+    /// One log line per change of outcome, not per probe.
+    private func noteRouterProbe(_ note: String) {
+        guard note != routerProbeNote else { return }
+        routerProbeNote = note
+        print("[DiscoveryManager] Hotspot check: \(note)")
+    }
+
+    func wakePhoneIfItIsTheRouter(force: Bool = false) {
+        guard AppState.shared.device == nil else { noteRouterProbe("a phone is connected"); return }
+        guard !UserDefaults.standard.isManuallyDisconnected else { noteRouterProbe("disconnected by hand: not waking"); return }
+        guard QuickConnectManager.shared.connectingDeviceID == nil else { return }
+        // Found on this network the usual way (Bonjour, UDP): the usual reconnect handles it, and ordinary routers are
+        // not probed. Not an address from elsewhere, e.g. the phone's mobile-data IP seen over Bluetooth.
+        let localIP = discoveredDevices.lazy.flatMap { $0.ips }.first {
+            $0 != "Bluetooth LE" && $0 != "Nearby" && !$0.isEmpty && isIPOnLocalNetwork($0) }
+        if let localIP = localIP { noteRouterProbe("a phone is discovered on this network (\(localIP))"); return }
+        if force { routerProbeMisses = 0 }
+        let cooldown = min(Self.routerProbeCooldown * pow(2, Double(min(routerProbeMisses, 3))), Self.routerProbeCooldownMax)
+        if !force, let last = routerProbeAt, Date().timeIntervalSince(last) < cooldown { return }
+        guard let router = Self.primaryRouter() else { noteRouterProbe("no Wi-Fi or Ethernet router"); return }
+        guard !QuickConnectManager.shared.knownPhones().isEmpty else {
+            noteRouterProbe("no paired phone known"); return
+        }
+        routerProbeAt = Date()
+        guard let url = URL(string: "http://\(router):8888/") else { return }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 2
+        // Its own session, connection closed after: the wake-up POST that follows must not reuse it (it failed with
+        // "The network connection was lost", -1005).
+        request.setValue("close", forHTTPHeaderField: "Connection")
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        session.dataTask(with: request) { [weak self] data, response, error in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            guard code == 405, let data = data, String(decoding: data, as: UTF8.self).contains(Self.wakeServerSignature) else {
+                DispatchQueue.main.async {
+                    self?.routerProbeMisses += 1
+                    self?.noteRouterProbe("router \(router) is not an AirSync phone (HTTP \(code)\(error.map { ", \($0.localizedDescription)" } ?? ""))")
+                }
+                return
+            }
+            DispatchQueue.main.async {
+                guard let self = self, AppState.shared.device == nil, !UserDefaults.standard.isManuallyDisconnected else { return }
+                self.routerProbeMisses = 0
+                self.noteRouterProbe("router \(router) is the phone")
+                print("[DiscoveryManager] The network's router \(router) is an AirSync phone (its hotspot): waking it")
+                QuickConnectManager.shared.wakeUp(atAddress: router)
+            }
+        }.resume()
+    }
+
+    /// IPv4 router of the primary network service, if that is Wi-Fi or Ethernet (not a VPN tunnel).
+    private static func primaryRouter() -> String? {
+        guard let global = SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
+              let router = global["Router"] as? String,
+              let iface = global["PrimaryInterface"] as? String, iface.hasPrefix("en") else { return nil }
+        return router
+    }
+
     func isIPOnLocalNetwork(_ targetIP: String) -> Bool {
         if targetIP == "Bluetooth LE" || targetIP == "Nearby" {
             return true
@@ -357,6 +445,8 @@ class DiscoveryManager: ObservableObject {
                 self.bonjourBrowser.stop()
                 self.bonjourBrowser.start()
             }
+            // A new network may be the phone's own hotspot: look once DHCP has settled
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { self.wakePhoneIfItIsTheRouter(force: true) }
         }
         self.networkMonitor = monitor
         monitor.start(queue: DispatchQueue(label: "com.airsync.discoveryManager.network"))
@@ -368,6 +458,7 @@ class DiscoveryManager: ObservableObject {
             self?.reachabilityTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
                 self?.checkMdnsDevicesReachability()
                 self?.attemptAutoReconnectToLastDevice()
+                self?.wakePhoneIfItIsTheRouter()
             }
         }
     }
