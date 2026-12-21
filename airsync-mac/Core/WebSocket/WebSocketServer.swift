@@ -362,15 +362,21 @@ class WebSocketServer: ObservableObject {
         }
         isRestarting = true
         let port = self.localPort ?? Defaults.serverPort
+        let sessionsAtSchedule = self.activeSessions
         self.lock.unlock()
 
         print("[websocket] Scheduling server restart in 1.5 s…")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             // The phone often reconnects within these 1.5 s (its AirSync restarted, the network came
             // back). Restarting then dropped that new session while its socket stayed open: the phone
-            // showed "Connected" and nothing went either way. A device that got in shows the server works.
+            // showed "Connected" and nothing went either way. Only a session that was not there when the
+            // restart was scheduled counts: a dead one (phone vanished without closing) still sits in
+            // activeSessions and is exactly what this restart has to clear. Kept as instances, not
+            // identifiers, so a freed address cannot be mistaken for a new session.
             self.lock.lock()
-            let reconnected = !self.activeSessions.isEmpty
+            let reconnected = self.activeSessions.contains { current in
+                !sessionsAtSchedule.contains { $0 === current }
+            }
             if reconnected { self.isRestarting = false }
             self.lock.unlock()
             if reconnected {
