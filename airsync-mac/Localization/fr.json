@@ -107,6 +107,7 @@
   "settings.mirroring.scrcpy.description": "scrcpy est une intégration fiable intégrée à AirSync",
   "settings.mirroring.native.title": "Native Mirror (BETA)",
   "settings.mirroring.native.description": "As close as you can get to iPhone Mirroring XD. Powered by scrcpy. WIP",
+  "settings.mirroring.packageManager": "Package Manager",
   "settings.mirroring.defaultMode": "Android Mirror Mode",
   "settings.mirroring.desktop.defaultMode": "Desktop Mirror Mode",
   "settings.mirroring.native.info": "Native Android Mirroring powered by scrcpy to feel just like iPhone Mirroring. WIP. You can always right click the mirror button for other options.",
