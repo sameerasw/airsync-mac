@@ -136,13 +136,13 @@ class MacInfoSyncManager: ObservableObject {
         guard AppState.shared.device != nil else { return }
 
         guard let info = info else {
-            sendDeviceStatusWithoutMusic()
+            DispatchQueue.main.async { [weak self] in self?.nothingPlaying() }
             return
         }
 
         let ownBundleId = Bundle.main.bundleIdentifier ?? ""
         if let bundleId = info.bundleIdentifier, !ownBundleId.isEmpty, bundleId == ownBundleId {
-            sendDeviceStatusWithoutMusic()
+            DispatchQueue.main.async { [weak self] in self?.nothingPlaying() }
             return
         }
 
@@ -158,6 +158,18 @@ class MacInfoSyncManager: ObservableObject {
         }
     }
     
+    /// Nothing is playing any more. The last item is forgotten as well: the periodic refresh resends `lastSentInfo`,
+    /// so a kept one would go back to the phone as still playing a minute later and stay there for good.
+    /// Queued like the update with media, so an earlier update still on the queue cannot bring it back.
+    private func nothingPlaying() {
+        lastSentInfo = nil
+        lastSentArtworkHash = nil
+        lastSentElapsed = 0
+        lastSentAt = .distantPast
+        isPlaying = false
+        sendDeviceStatusWithoutMusic()
+    }
+
     private func sendDeviceStatusWithoutMusic() {
         // Only send if there's a connected device
         guard AppState.shared.device != nil else { return }
