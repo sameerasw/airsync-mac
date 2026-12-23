@@ -391,11 +391,52 @@ public class InboundNearbyConnection: NearbyConnection{
 		try? sendDisconnectionAndDisconnect()
 	}
 	
+	/// Creating the files can take seconds: an on-access malware scanner holds open() in Downloads
+	/// (3.8 s on 2026-12-23 13:40, measured with sample; 0.9 s for an empty file there, 0.1 ms elsewhere).
+	/// On the main actor that froze the whole app, the pings that keep the phone's connection included,
+	/// and the phone dropped it. So the files are created off the main actor; the accept goes out once they exist.
 	private func acceptTransfer(){
+		let targets=transferredFiles.map { ($0.key, $0.value.destinationURL) }
+		DispatchQueue.global(qos: .userInitiated).async {
+			var handles:[Int64:FileHandle]=[:]
+			var failure:Error?=nil
+			for (id, url) in targets{
+				FileManager.default.createFile(atPath: url.path, contents: nil)
+				do{
+					handles[id]=try FileHandle(forWritingTo: url)
+				}catch{
+					failure=error
+					break
+				}
+			}
+			let opened=handles, failed=failure
+			Task { @MainActor in
+				self.finishAccepting(handles: opened, failure: failed)
+			}
+		}
+	}
+
+	private func finishAccepting(handles:[Int64:FileHandle], failure:Error?){
+		if isClosed{
+			handles.values.forEach { try? $0.close() }
+			return
+		}
+		// Created files count as created, so a failure removes them as before.
+		for id in handles.keys{
+			transferredFiles[id]?.created=true
+		}
+		if let failure{
+			handles.values.forEach { try? $0.close() }
+			lastError=failure
+			protocolError()
+			return
+		}
 		do{
-			for (id, file) in transferredFiles{
-				FileManager.default.createFile(atPath: file.destinationURL.path, contents: nil)
-				let handle=try FileHandle(forWritingTo: file.destinationURL)
+			for (id, handle) in handles{
+				guard let file=transferredFiles[id] else {
+					try? handle.close()
+					continue
+				}
 				transferredFiles[id]!.fileHandle=handle
 				let progress=Progress()
 				progress.fileURL=file.destinationURL
@@ -404,9 +445,8 @@ public class InboundNearbyConnection: NearbyConnection{
 				progress.isPausable=false
 				progress.publish()
 				transferredFiles[id]!.progress=progress
-				transferredFiles[id]!.created=true
 			}
-			
+
 			var frame=Sharing_Nearby_Frame()
 			frame.version = .v1
 			frame.v1.type = .response
