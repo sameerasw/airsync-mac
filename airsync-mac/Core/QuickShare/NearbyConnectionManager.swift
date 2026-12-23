@@ -294,6 +294,11 @@ public class NearbyConnectionManager : NSObject, NetServiceDelegate, InboundNear
 		delegate.transferDidComplete(id: connection.id, urls: connection.completedURLs)
 	}
 	
+	/// The incoming transfer is still open (the sender has not given up).
+	public func hasIncomingTransfer(id:String) -> Bool{
+		return activeConnections[id] != nil
+	}
+
 	public func submitUserConsent(transferID:String, accept:Bool){
 		guard let conn=activeConnections[transferID] else {return}
 		conn.submitUserConsent(accepted: accept)
