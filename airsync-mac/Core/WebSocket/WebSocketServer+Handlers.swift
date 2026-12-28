@@ -63,7 +63,7 @@ extension WebSocketServer {
             handleBrowseData(message)
         case .userDisconnected:
             handleUserDisconnected()
-        case .volumeControl, .macVolume, .toggleAppNotif, .browseLs, .wakeUpRequest, .macMediaControlResponse, .macInfo, .callControl, .pong:
+        case .volumeControl, .macVolume, .toggleAppNotif, .browseLs, .wakeUpRequest, .macMediaControlResponse, .macInfo, .callControl, .pong, .unknown:
             // Outgoing or unexpected messages
             break
         }

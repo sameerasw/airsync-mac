@@ -110,6 +110,9 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Core/Util/Crypto/CryptoUtil.swift,
+				Core/WebSocket/AnyDecodable.swift,
+				Core/WebSocket/MessageEnvelope.swift,
+				Model/Message.swift,
 			);
 			target = B9F4C1012F7A1C2000D1E501 /* AirSyncTests */;
 		};

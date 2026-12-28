@@ -145,10 +145,11 @@ extension WebSocketServer {
                 defer { self.lock.unlock() }
                 // The session may have been closed (restartServer, eviction) after the ping was queued.
                 guard self.activeSessions.contains(where: { $0 === session }) else { return }
-                if let key = key, let encrypted = encryptMessage(pingJson, using: key) {
+                let ping = MessageEnvelope.stamp(Data(pingJson.utf8))
+                if let key = key, let encrypted = encryptData(ping, using: key) {
                     session.writeText(encrypted)
                 } else {
-                    session.writeText(pingJson)
+                    session.writeText(String(decoding: ping, as: UTF8.self))
                 }
             }
         }

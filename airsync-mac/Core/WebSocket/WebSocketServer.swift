@@ -248,6 +248,10 @@ class WebSocketServer: ObservableObject {
 
                 do {
                     let message = try self.jsonDecoder.decode(Message.self, from: data)
+                    if message.type == .unknown {
+                        print("[websocket] Ignoring unknown message type: \(message.rawType.prefix(64))")
+                        return
+                    }
                     if message.type == .pong { return }
                     if message.type == .status {
                         // Pong / keepalive check

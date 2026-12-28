@@ -33,7 +33,8 @@ extension WebSocketServer {
             return false
         }
         let key = symmetricKey
-        
+        let data = MessageEnvelope.stamp(data)
+
         if let key = key, let encrypted = encryptData(data, using: key) {
             session.writeText(encrypted)
         } else if let message = String(data: data, encoding: .utf8) {
