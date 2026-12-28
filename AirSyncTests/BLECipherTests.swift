@@ -168,4 +168,64 @@ final class BLECipherTests: XCTestCase {
         let legacy = BLECipher.hmac(token, Data([UInt8(ascii: "C")]) + macNonce + phoneNonce).prefix(16)
         XCTAssertEqual(BLEAuthPolicy.proof(label: "C", version: 2, token: token, clientNonce: macNonce, serverNonce: phoneNonce), Data(legacy))
     }
+
+    func testReconnectBackoffGrowsAndCaps() {
+        XCTAssertEqual(BLEReconnect.delay(failures: 0), 3)
+        XCTAssertEqual(BLEReconnect.delay(failures: 1), 3)
+        XCTAssertEqual(BLEReconnect.delay(failures: 2), 6)
+        XCTAssertEqual(BLEReconnect.delay(failures: 3), 12)
+        XCTAssertEqual(BLEReconnect.delay(failures: 6), 60)
+        XCTAssertEqual(BLEReconnect.delay(failures: 40), 60)
+    }
+
+    func testRequiredSubscriptionsMatchNotifyCharacteristics() {
+        let notify = [BLEConstants.charAuthResult, BLEConstants.charBatteryLevel, BLEConstants.charMacControl, BLEConstants.charDeviceName,
+                      BLEConstants.charNotificationData, BLEConstants.charNotificationDismissNotify, BLEConstants.charMediaState, BLEConstants.charClipboardDataNotify]
+        XCTAssertEqual(Set(notify.map { $0.uuidString.lowercased() }), BLEReconnect.requiredNotifications)
+    }
+
+    private var allRequired: Set<String> {
+        BLEReconnect.requiredNotifications.union([BLEConstants.charAuthToken.uuidString.lowercased()])
+    }
+
+    func testStaleErrorThenServicesModifiedThenSuccess() {
+        let start = Date()
+        var recovery = BLELinkRecovery()
+        XCTAssertEqual(recovery.discovered(characteristics: allRequired, now: start), .wait)
+        XCTAssertNil(recovery.staleSince)
+        XCTAssertEqual(recovery.subscribed("A1520103-7461-4694-8146-2162624A682C"), .wait)
+        XCTAssertEqual(recovery.markStale(now: start.addingTimeInterval(1)), .wait)
+        XCTAssertEqual(recovery.check(now: start.addingTimeInterval(5)), .wait)
+        recovery.newRound()
+        _ = recovery.discovered(characteristics: allRequired)
+        var last = BLELinkRecovery.Decision.wait
+        for uuid in BLEReconnect.requiredNotifications { last = recovery.subscribed(uuid.uppercased()) }
+        XCTAssertEqual(last, .startAuth)
+    }
+
+    func testStaleErrorWithoutNoticeDropsAfterGrace() {
+        let start = Date()
+        var recovery = BLELinkRecovery()
+        _ = recovery.markStale(now: start)
+        XCTAssertEqual(recovery.check(now: start.addingTimeInterval(BLELinkRecovery.staleGrace - 1)), .wait)
+        if case .drop = recovery.check(now: start.addingTimeInterval(BLELinkRecovery.staleGrace)) {} else { XCTFail("expected drop") }
+    }
+
+    func testMissingCharacteristicsCountAsStale() {
+        var recovery = BLELinkRecovery()
+        var partial = allRequired
+        partial.remove("a1520204-7461-4694-8146-2162624a682c")
+        _ = recovery.discovered(characteristics: partial)
+        XCTAssertNotNil(recovery.staleSince)
+        for uuid in BLEReconnect.requiredNotifications { XCTAssertEqual(recovery.subscribed(uuid), .wait) }
+    }
+
+    func testAuthStartsOnceAndNotWhileStale() {
+        var recovery = BLELinkRecovery()
+        var decisions: [BLELinkRecovery.Decision] = []
+        for uuid in BLEReconnect.requiredNotifications { decisions.append(recovery.subscribed(uuid)) }
+        XCTAssertEqual(decisions.filter { $0 == .startAuth }.count, 1)
+        XCTAssertEqual(recovery.subscribed("a1520103-7461-4694-8146-2162624a682c"), .wait)
+        XCTAssertEqual(recovery.check(), .wait)
+    }
 }

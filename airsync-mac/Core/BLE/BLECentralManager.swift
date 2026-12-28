@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import CoreBluetooth
 import Combine
@@ -20,6 +21,14 @@ class BLECentralManager: NSObject, ObservableObject {
     private var cipher: BLECipher?
     private var frameBuffers: [CBUUID: BLEFrameReassembler] = [:]
     private let sendLock = NSLock()
+    private var heartbeatTimer: Timer?
+    static let heartbeatInterval: TimeInterval = 15
+    static let authTimeout: TimeInterval = 10
+    private var failedLinks = 0
+    private var authTimer: Timer?
+    private var linkRecovery = BLELinkRecovery()
+    private var staleTimer: Timer?
+    static let watchdogTimeout: TimeInterval = 45
     private let expectedServiceCount = 4
     
     @Published var connectionStatus: BLEConnectionStatus = .disconnected
@@ -64,6 +73,11 @@ class BLECentralManager: NSObject, ObservableObject {
     }
     
     private func setupWifiStabilityObserver() {
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.failedLinks = 0 }
+            .store(in: &cancellables)
+
         AppState.shared.$device
             .receive(on: DispatchQueue.main)
             .sink { [weak self] device in
@@ -271,13 +285,27 @@ class BLECentralManager: NSObject, ObservableObject {
         cipher = nil
         sendLock.unlock()
         frameBuffers.removeAll()
+        let timer = heartbeatTimer
+        heartbeatTimer = nil
+        DispatchQueue.main.async { timer?.invalidate() }
+    }
+
+    private func startHeartbeat() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.heartbeatTimer?.invalidate()
+            self.heartbeatTimer = Timer.scheduledTimer(withTimeInterval: Self.heartbeatInterval, repeats: true) { [weak self] _ in
+                guard let self, self.isAuthenticated else { return }
+                WebSocketServer.shared.sendMacBatteryOverBLE()
+            }
+        }
     }
 
     private func resetWatchdog() {
         DispatchQueue.main.async { [weak self] in
             self?.watchdogTimer?.invalidate()
-            self?.watchdogTimer = Timer.scheduledTimer(withTimeInterval: 120.0, repeats: false) { [weak self] _ in
-                print("[BLE] Heartbeat timeout (120s), disconnecting...")
+            self?.watchdogTimer = Timer.scheduledTimer(withTimeInterval: Self.watchdogTimeout, repeats: false) { [weak self] _ in
+                print("[BLE] Heartbeat timeout (\(Int(Self.watchdogTimeout))s), disconnecting...")
                 self?.disconnect()
             }
         }
@@ -287,13 +315,37 @@ class BLECentralManager: NSObject, ObservableObject {
 extension BLECentralManager: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         if central.state == .poweredOn {
+            failedLinks = 0
             if AppState.shared.isBLEEnabled {
                 print("[BLE] Bluetooth powered on, starting scan")
                 startScanning()
             }
         } else {
             print("[BLE] Bluetooth state changed: \(central.state.rawValue)")
+            watchdogTimer?.invalidate()
+            watchdogTimer = nil
+            connectionTimer?.invalidate()
+            connectionTimer = nil
+            scanTimer?.invalidate()
+            scanTimer = nil
+            pendingClientNonce = nil
+            pendingServerNonce = nil
+            discoveredPeripheral?.delegate = nil
+            discoveredPeripheral = nil
+            connectingDeviceUUID = nil
+            connectedDeviceName = nil
+            characteristics.removeAll()
+            chunkBuffers.removeAll()
+            discoveredServices.removeAll()
+            requestedServices.removeAll()
+            hasAttemptedAuth = false
+            clearSession()
             connectionStatus = .disconnected
+            DispatchQueue.main.async {
+                if AppState.shared.device?.isBLE == true {
+                    AppState.shared.device = nil
+                }
+            }
         }
     }
     
@@ -370,6 +422,7 @@ extension BLECentralManager: CBCentralManagerDelegate {
         characteristics.removeAll()
         hasAttemptedAuth = false
         clearSession()
+        startRecoveryRound()
         let name = peripheral.name ?? "Unknown Device"
         let maxWrite = peripheral.maximumWriteValueLength(for: .withoutResponse)
         print("[BLE] Connected to \(name), Max Write Length: \(maxWrite)")
@@ -426,8 +479,13 @@ extension BLECentralManager: CBCentralManagerDelegate {
             }
         }
         
+        authTimer?.invalidate()
+        authTimer = nil
+        staleTimer?.invalidate()
+        staleTimer = nil
         if AppState.shared.isBLEAutoConnectEnabled && !isManuallyDisconnected {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+            let delay = BLEReconnect.delay(failures: failedLinks)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 self.startScanning()
             }
         }
@@ -458,27 +516,61 @@ extension BLECentralManager: CBPeripheralDelegate {
         guard let rawChars = service.characteristics as NSArray? else { return }
         let validChars = rawChars.compactMap { $0 as? CBCharacteristic }
         print("[BLE] Discovered \(validChars.count) characteristics for service \(service.uuid)")
+        var alreadyNotifying: [CBUUID] = []
         for char in validChars {
             characteristics[char.uuid] = char
-            
-            if char.properties.contains(.notify) && !char.isNotifying {
-                print("[BLE] Subscribing to \(char.uuid)")
-                peripheral.setNotifyValue(true, for: char)
-            }
-        }
-        
-        discoveredServices.insert(service.uuid)
-        print("[BLE] Services discovered: \(discoveredServices.count)/\(expectedServiceCount)")
-        
-        // Attempt auth once after expected services are discovered and auth characteristic is ready
-        if discoveredServices.count >= expectedServiceCount && !hasAttemptedAuth {
-            if characteristics[BLEConstants.charAuthToken] != nil {
-                hasAttemptedAuth = true
-                print("[BLE] All services discovered, attempting authentication...")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                    self?.attemptAuthentication()
+
+            if char.properties.contains(.notify) {
+                if char.isNotifying {
+                    alreadyNotifying.append(char.uuid)
+                } else {
+                    print("[BLE] Subscribing to \(char.uuid)")
+                    peripheral.setNotifyValue(true, for: char)
                 }
             }
+        }
+
+        discoveredServices.insert(service.uuid)
+        print("[BLE] Services discovered: \(discoveredServices.count)/\(expectedServiceCount)")
+
+        if discoveredServices.count >= expectedServiceCount {
+            let found = Set(characteristics.keys.map { $0.uuidString.lowercased() })
+            if linkRecovery.discovered(characteristics: found) == .wait, linkRecovery.staleSince != nil {
+                print("[BLE] Cached services look stale, waiting for the phone to send a service change")
+                scheduleStaleCheck()
+            }
+        }
+        alreadyNotifying.forEach { handleRecovery(linkRecovery.subscribed($0.uuidString)) }
+    }
+
+    private func startRecoveryRound() {
+        linkRecovery.newRound()
+        staleTimer?.invalidate()
+        staleTimer = nil
+    }
+
+    private func scheduleStaleCheck() {
+        guard staleTimer == nil else { return }
+        staleTimer = Timer.scheduledTimer(withTimeInterval: BLELinkRecovery.staleGrace, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.staleTimer = nil
+                self.handleRecovery(self.linkRecovery.check())
+            }
+        }
+    }
+
+    private func handleRecovery(_ decision: BLELinkRecovery.Decision) {
+        switch decision {
+        case .startAuth:
+            guard !hasAttemptedAuth, characteristics[BLEConstants.charAuthToken] != nil else { return }
+            hasAttemptedAuth = true
+            print("[BLE] All subscriptions confirmed, attempting authentication...")
+            attemptAuthentication()
+        case .drop(let reason):
+            recoverLink(reason: reason)
+        case .wait:
+            break
         }
     }
     
@@ -505,6 +597,13 @@ extension BLECentralManager: CBPeripheralDelegate {
             pendingVersion = version
             clearSession()
             write(characteristicUUID: BLEConstants.charAuthToken, data: Data([opcode]) + nonce)
+            authTimer?.invalidate()
+            authTimer = Timer.scheduledTimer(withTimeInterval: Self.authTimeout, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.connectionStatus != .authenticated else { return }
+                    self.recoverLink(reason: "authentication timed out")
+                }
+            }
         } else {
             print("[BLE] Auth token is empty, skipping auth and disconnecting because they have never paired")
             disconnect()
@@ -564,10 +663,43 @@ extension BLECentralManager: CBPeripheralDelegate {
         pendingClientNonce = nil
         pendingServerNonce = nil
         connectionStatus = .connected
+        recoverLink(reason: "authentication failed")
+    }
+
+    private func recoverLink(reason: String) {
+        guard let peripheral = discoveredPeripheral, connectionStatus != .authenticated else { return }
+        failedLinks += 1
+        print("[BLE] Dropping link (\(reason)), retrying in \(Int(BLEReconnect.delay(failures: failedLinks)))s")
+        authTimer?.invalidate()
+        authTimer = nil
+        staleTimer?.invalidate()
+        staleTimer = nil
+        centralManager.cancelPeripheralConnection(peripheral)
+    }
+
+    private func rediscover(_ peripheral: CBPeripheral) {
+        startRecoveryRound()
+        authTimer?.invalidate()
+        authTimer = nil
+        characteristics.removeAll()
+        chunkBuffers.removeAll()
+        discoveredServices.removeAll()
+        requestedServices.removeAll()
+        hasAttemptedAuth = false
+        pendingClientNonce = nil
+        pendingServerNonce = nil
+        clearSession()
+        connectionStatus = .connected
+        peripheral.discoverServices([BLEConstants.serviceSystem, BLEConstants.serviceNotifications, BLEConstants.serviceMedia, BLEConstants.serviceClipboard])
     }
 
     private func completeAuthentication() {
         print("[BLE] Auth Success!")
+        failedLinks = 0
+        authTimer?.invalidate()
+        authTimer = nil
+        staleTimer?.invalidate()
+        staleTimer = nil
         connectionStatus = .authenticated
         let rawName = discoveredPeripheral?.name
         let devName = AppState.getPreferredDeviceName(fallback: rawName)
@@ -589,6 +721,7 @@ extension BLECentralManager: CBPeripheralDelegate {
         
         // Immediately notify Android of Mac status
         WebSocketServer.shared.sendMacStatusOverBLE()
+        if cipher != nil { startHeartbeat() }
         
         // Also trigger a status update (which includes current media info)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
@@ -641,14 +774,28 @@ extension BLECentralManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         if let error = error {
             print("[BLE] Error writing value to characteristic \(characteristic.uuid): \(error.localizedDescription)")
+            if characteristic.uuid == BLEConstants.charAuthToken, characteristics[characteristic.uuid] === characteristic {
+                _ = linkRecovery.markStale()
+                print("[BLE] Authentication write failed, waiting for the phone to send a service change")
+                scheduleStaleCheck()
+            }
         }
     }
-    
+
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         if let error = error {
             print("[BLE] Error updating notification state for characteristic \(characteristic.uuid): \(error.localizedDescription)")
+            if BLEReconnect.requiredNotifications.contains(characteristic.uuid.uuidString.lowercased()),
+               characteristics[characteristic.uuid] === characteristic {
+                _ = linkRecovery.markStale()
+                print("[BLE] Subscription failed, waiting for the phone to send a service change")
+                scheduleStaleCheck()
+            }
         } else {
             print("[BLE] Notification state updated for \(characteristic.uuid): \(characteristic.isNotifying)")
+            if characteristic.isNotifying, characteristics[characteristic.uuid] === characteristic {
+                handleRecovery(linkRecovery.subscribed(characteristic.uuid.uuidString))
+            }
         }
     }
     
@@ -676,6 +823,8 @@ extension BLECentralManager: CBPeripheralDelegate {
     
     func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
         print("[BLE] Services invalidated: \(invalidatedServices.map { $0.uuid.uuidString })")
+        guard peripheral === discoveredPeripheral else { return }
+        rediscover(peripheral)
     }
     
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {

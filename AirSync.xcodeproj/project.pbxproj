@@ -111,6 +111,8 @@
 			membershipExceptions = (
 				Core/BLE/BLECipher.swift,
 				Core/BLE/BLEConstants.swift,
+				Core/QuickConnect/PairingQR.swift,
+				Core/Util/CLI/StreamLineBuffer.swift,
 				Core/Util/Crypto/AuthProof.swift,
 				Core/Util/Crypto/CryptoUtil.swift,
 				Core/WebSocket/AnyDecodable.swift,

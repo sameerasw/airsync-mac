@@ -3,6 +3,7 @@
 //  airsync-mac
 //
 
+import CoreBluetooth
 import CryptoKit
 import Foundation
 
@@ -132,5 +133,65 @@ nonisolated struct BLEFrameReassembler {
             chunk.append(data[start..<min(start + room, data.endIndex)])
             return chunk
         }
+    }
+}
+
+nonisolated enum BLEReconnect {
+    static let requiredNotifications: Set<String> = [
+        "a1520103-7461-4694-8146-2162624a682c",
+        "a1520104-7461-4694-8146-2162624a682c",
+        "a1520107-7461-4694-8146-2162624a682c",
+        "a1520108-7461-4694-8146-2162624a682c",
+        "a1520201-7461-4694-8146-2162624a682c",
+        "a1520204-7461-4694-8146-2162624a682c",
+        "a1520301-7461-4694-8146-2162624a682c",
+        "a1520401-7461-4694-8146-2162624a682c"
+    ]
+
+    static func delay(failures: Int) -> TimeInterval {
+        guard failures > 0 else { return 3 }
+        return min(60, 3 * pow(2, Double(min(failures, 6) - 1)))
+    }
+}
+
+nonisolated struct BLELinkRecovery {
+    enum Decision: Equatable {
+        case wait
+        case startAuth
+        case drop(String)
+    }
+
+    static let staleGrace: TimeInterval = 12
+
+    private(set) var staleSince: Date?
+    private(set) var subscribed: Set<String> = []
+    private(set) var authStarted = false
+
+    mutating func newRound() {
+        staleSince = nil
+        subscribed.removeAll()
+        authStarted = false
+    }
+
+    mutating func markStale(now: Date = Date()) -> Decision {
+        if staleSince == nil { staleSince = now }
+        return .wait
+    }
+
+    mutating func discovered(characteristics: Set<String>, now: Date = Date()) -> Decision {
+        BLEReconnect.requiredNotifications.isSubset(of: characteristics) && characteristics.contains(BLEConstants.charAuthToken.uuidString.lowercased())
+            ? .wait : markStale(now: now)
+    }
+
+    mutating func subscribed(_ uuid: String) -> Decision {
+        subscribed.insert(uuid.lowercased())
+        guard staleSince == nil, !authStarted, BLEReconnect.requiredNotifications.isSubset(of: subscribed) else { return .wait }
+        authStarted = true
+        return .startAuth
+    }
+
+    func check(now: Date = Date()) -> Decision {
+        guard let staleSince else { return .wait }
+        return now.timeIntervalSince(staleSince) >= Self.staleGrace ? .drop("stale handles, no service change from the phone") : .wait
     }
 }

@@ -53,10 +53,12 @@ class NowPlayingCLI {
     private var isStreamingActive = false
     private var retryCount = 0
     private let maxRetries = 10
-    private var lineBuffer = Data()
+    private var lineBuffer = StreamLineBuffer()
+    private var streamToken = 0
 
     func startStreaming(onUpdate: @escaping (NowPlayingInfo?) -> Void) {
         self.onUpdateHandler = onUpdate
+        if isStreamingActive, streamProcess?.isRunning == true { return }
         self.isStreamingActive = true
         self.retryCount = 0
         launchStreamProcess()
@@ -74,16 +76,18 @@ class NowPlayingCLI {
     }
 
     private func terminateStreamProcess() {
+        streamToken += 1
+        streamPipe?.fileHandleForReading.readabilityHandler = nil
         if let process = streamProcess {
             process.terminationHandler = nil
             if process.isRunning {
                 process.terminate()
             }
         }
-        streamPipe?.fileHandleForReading.readabilityHandler = nil
+        try? streamPipe?.fileHandleForReading.close()
         streamProcess = nil
         streamPipe = nil
-        lineBuffer.removeAll()
+        lineBuffer.reset()
     }
 
     private func launchStreamProcess() {
@@ -108,19 +112,25 @@ class NowPlayingCLI {
         process.standardError = FileHandle.nullDevice
 
         let readHandle = pipe.fileHandleForReading
+        let token = streamToken
 
-        readHandle.readabilityHandler = { [weak self] handle in
+        readHandle.readabilityHandler = { @Sendable [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty else { return }
-            self?.handleStreamData(data)
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
+            DispatchQueue.main.async {
+                guard let self, self.streamToken == token else { return }
+                self.handleStreamData(data)
+            }
         }
 
-        process.terminationHandler = { [weak self] proc in
-            guard let self = self else { return }
+        process.terminationHandler = { @Sendable [weak self] proc in
             readHandle.readabilityHandler = nil
 
             DispatchQueue.main.async {
-                guard self.isStreamingActive else { return }
+                guard let self, self.streamToken == token, self.isStreamingActive else { return }
 
                 if self.retryCount < self.maxRetries {
                     self.retryCount += 1
@@ -156,13 +166,7 @@ class NowPlayingCLI {
     }
 
     private func handleStreamData(_ data: Data) {
-        lineBuffer.append(data)
-
-        while let newlineIndex = lineBuffer.firstIndex(of: UInt8(ascii: "\n")) {
-            let lineData = lineBuffer.subdata(in: 0..<newlineIndex)
-            lineBuffer.removeSubrange(0...newlineIndex)
-
-            guard !lineData.isEmpty else { continue }
+        for lineData in lineBuffer.append(data) {
             parseStreamLine(lineData)
         }
     }

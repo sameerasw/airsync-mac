@@ -12,13 +12,6 @@ extension WebSocketServer {
     
     // MARK: - Sending Helpers
 
-    func broadcast(message: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard primarySessionID != nil else { return }
-        activeSessions.forEach { $0.writeText(message) }
-    }
-
     @discardableResult
     func sendToFirstAvailable(message: String) -> Bool {
         return sendDataToFirstAvailable(Data(message.utf8))
@@ -94,11 +87,11 @@ extension WebSocketServer {
         if let next = nextSequence(for: session) {
             data = MessageEnvelope.sequence(data, sid: next.sid, seq: next.seq)
         }
-        if let key = symmetricKey, let encrypted = encryptData(data, using: key) {
-            session.writeText(encrypted)
-        } else if let message = String(data: data, encoding: .utf8) {
-            session.writeText(message)
+        guard let key = symmetricKey, let encrypted = encryptData(data, using: key) else {
+            print("[websocket] No pairing key loaded, not sending")
+            return
         }
+        session.writeText(encrypted)
     }
 
     private func sendMessage(type: String, data: [String: Any]) {
@@ -383,6 +376,10 @@ extension WebSocketServer {
 
     func sendMacStatusOverBLE() {
         sendLockStatus()
+        sendMacBatteryOverBLE()
+    }
+
+    func sendMacBatteryOverBLE() {
         let batteryLevel: Int
         let isCharging: Bool
         
@@ -394,7 +391,7 @@ extension WebSocketServer {
             isCharging = false
         }
         
-        let payload = "\(batteryLevel)|\(isCharging ? "1" : "0")"
+        let payload = [String(batteryLevel), isCharging ? "1" : "0"].joined(separator: BLEConstants.delimiter)
         if let data = payload.data(using: .utf8) {
             BLECentralManager.shared.write(characteristicUUID: BLEConstants.charMacBattery, data: data)
         }

@@ -406,8 +406,9 @@ struct ADBConnector {
         task.standardOutput = pipe
         task.standardError = pipe
 
+        let outputLock = NSLock()
         var fullOutput = ""
-        
+
         pipe.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty {
@@ -415,7 +416,9 @@ struct ADBConnector {
                 return
             }
             if let str = String(data: data, encoding: .utf8) {
+                outputLock.lock()
                 fullOutput += str
+                outputLock.unlock()
                 onOutput?(str)
                 
                 if !arguments.contains("mdns") && !arguments.contains("kill-server") {
@@ -427,7 +430,10 @@ struct ADBConnector {
         }
 
         task.terminationHandler = { _ in
-            completion?(fullOutput)
+            outputLock.lock()
+            let output = fullOutput
+            outputLock.unlock()
+            completion?(output)
         }
 
         do {

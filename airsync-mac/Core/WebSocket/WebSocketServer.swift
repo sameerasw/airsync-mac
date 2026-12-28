@@ -226,21 +226,16 @@ class WebSocketServer: ObservableObject {
         server["/socket"] = websocket(
             text: { [weak self] session, text in
                 guard let self = self else { return }
-                let decryptedData: Data?
-                if let key = self.symmetricKey {
-                    decryptedData = decryptMessageToData(text, using: key)
-                } else {
-                    decryptedData = text.data(using: .utf8)
+                guard let key = self.symmetricKey else {
+                    print("[websocket] No pairing key loaded, dropping message")
+                    return
                 }
+                guard let data = decryptMessageToData(text, using: key), !data.isEmpty else { return }
 
-                guard let data = decryptedData, !data.isEmpty else { return }
-
-                if self.symmetricKey != nil {
-                    guard let nonce = ReplayGuard.nonce(ofBase64: text),
-                          ReplayGuard.shared.firstSighting(of: nonce) else {
-                        print("[websocket] Dropping replayed message")
-                        return
-                    }
+                guard let nonce = ReplayGuard.nonce(ofBase64: text),
+                      ReplayGuard.shared.firstSighting(of: nonce) else {
+                    print("[websocket] Dropping replayed message")
+                    return
                 }
 
                 self.receive(data, from: session)
@@ -307,9 +302,13 @@ class WebSocketServer: ObservableObject {
     // MARK: - Crypto Helpers
     
     func loadOrGenerateSymmetricKey() {
-        if let savedKey = SecretValue.read("encryptionKey"),
-           let keyData = Data(base64Encoded: savedKey) {
-            symmetricKey = SymmetricKey(data: keyData)
+        if let savedKey = SecretValue.read("encryptionKey") {
+            if let keyData = pairingKeyData(savedKey) {
+                symmetricKey = SymmetricKey(data: keyData)
+            } else {
+                print("[websocket] Stored pairing key is malformed, reset the key to pair again")
+                symmetricKey = nil
+            }
         } else {
             let base64Key = generateSymmetricKey()
             SecretValue.write(base64Key, for: "encryptionKey")
@@ -320,8 +319,15 @@ class WebSocketServer: ObservableObject {
     }
 
     func resetSymmetricKey() {
+        lock.lock()
+        let sessions = activeSessions
+        lock.unlock()
+        DispatchQueue.global(qos: .utility).async { sessions.forEach { $0.socket.close() } }
+        BLECentralManager.shared.disconnect()
         authenticatedDevices.removeAll()
         clearOutbox()
+        SecretValue.remove("bleAuthToken")
+        UserDefaults.standard.removeObject(forKey: "bleAuthVersion")
         SecretValue.remove("encryptionKey")
         loadOrGenerateSymmetricKey()
     }
@@ -333,7 +339,7 @@ class WebSocketServer: ObservableObject {
 
     func setEncryptionKey(base64Key: String) {
         clearOutbox()
-        if let data = Data(base64Encoded: base64Key) {
+        if let data = pairingKeyData(base64Key) {
             symmetricKey = SymmetricKey(data: data)
         }
     }

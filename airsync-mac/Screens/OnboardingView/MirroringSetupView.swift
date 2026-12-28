@@ -342,9 +342,9 @@ struct MirroringSetupView: View {
                 DispatchQueue.main.async {
                     self.installingPackage = nil
                     self.checking = true
+                    // Re-check tools after install
+                    self.checkDependencies()
                 }
-                // Re-check tools after install
-                self.checkDependencies()
             }
 
             do {
