@@ -243,15 +243,6 @@ class WebSocketServer: ObservableObject {
                     }
                 }
 
-                self.lock.lock()
-                self.lastActivity[ObjectIdentifier(session)] = Date()
-                self.lock.unlock()
-                DispatchQueue.main.async {
-                    if AppState.shared.isConnectionWeak {
-                        AppState.shared.isConnectionWeak = false
-                    }
-                }
-
                 self.receive(data, from: session)
             },
             binary: { [weak self] session, _ in

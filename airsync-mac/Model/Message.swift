@@ -55,9 +55,11 @@ struct Message: Decodable {
     let v: Int?
     let id: String?
     let ts: Int64?
+    let sid: String?
+    let seq: Int64?
 
     private enum CodingKeys: String, CodingKey {
-        case type, data, v, id, ts
+        case type, data, v, id, ts, sid, seq
     }
 
     init(from decoder: Decoder) throws {
@@ -68,5 +70,7 @@ struct Message: Decodable {
         v = try? container.decodeIfPresent(Int.self, forKey: .v)
         id = try? container.decodeIfPresent(String.self, forKey: .id)
         ts = try? container.decodeIfPresent(Int64.self, forKey: .ts)
+        sid = try? container.decodeIfPresent(String.self, forKey: .sid)
+        seq = try? container.decodeIfPresent(Int64.self, forKey: .seq)
     }
 }

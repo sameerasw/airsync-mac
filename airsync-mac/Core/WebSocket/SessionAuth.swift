@@ -15,22 +15,22 @@ nonisolated struct SessionAuth {
 
     enum Decision: Equatable {
         case challenge(serverNonce: Data, proof: Data)
-        case authenticated(held: [Data])
-        case hold
+        case authenticated
+        case drop
         case pass
         case close(String)
     }
 
     static let timeout: TimeInterval = 5
-    static let maxHeldCount = 64
-    static let maxHeldBytes = 16 * 1024 * 1024
 
     private(set) var phase: Phase = .open
     private var clientNonce = Data()
     private var serverNonce = Data()
     private var challengedAt = Date.distantPast
-    private var held: [Data] = []
-    private var heldBytes = 0
+    private(set) var clientSid: String?
+    private(set) var serverSid: String?
+    private var outSeq: Int64 = 0
+    private var lastInSeq: Int64 = 0
 
     mutating func hello(clientNonce: Data?, key: SymmetricKey?, serverNonce: Data = AuthProof.nonce(), now: Date = Date()) -> Decision {
         guard phase == .open else { return .close("duplicate authHello") }
@@ -50,20 +50,28 @@ nonisolated struct SessionAuth {
             return .close("bad authResponse")
         }
         phase = .authenticated
-        let released = held
-        held = []
-        heldBytes = 0
-        return .authenticated(held: released)
+        clientSid = AuthProof.sessionId(.client, key: key, clientNonce: clientNonce, serverNonce: serverNonce)
+        serverSid = AuthProof.sessionId(.server, key: key, clientNonce: clientNonce, serverNonce: serverNonce)
+        return .authenticated
     }
 
-    mutating func receive(_ message: Data) -> Decision {
-        guard phase == .challenged else { return .pass }
-        guard held.count < Self.maxHeldCount, heldBytes + message.count <= Self.maxHeldBytes else {
-            return .close("too much data before authentication")
-        }
-        held.append(message)
-        heldBytes += message.count
-        return .hold
+    func receive(type: MessageType) -> Decision {
+        phase == .challenged && type != .authResponse ? .drop : .pass
+    }
+
+    mutating func nextSeq() -> Int64? {
+        guard phase == .authenticated else { return nil }
+        outSeq += 1
+        return outSeq
+    }
+
+    mutating func acceptSequence(sid: String?, seq: Int64?) -> String? {
+        guard phase == .authenticated else { return nil }
+        guard let sid, let seq else { return "missing sid or seq" }
+        guard sid == clientSid else { return "wrong sid" }
+        guard seq > lastInSeq else { return "stale seq" }
+        lastInSeq = seq
+        return nil
     }
 
     func isExpired(now: Date = Date()) -> Bool {

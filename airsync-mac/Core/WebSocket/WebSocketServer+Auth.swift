@@ -13,9 +13,30 @@ extension WebSocketServer {
         do {
             message = try jsonDecoder.decode(Message.self, from: data)
         } catch {
+            lock.lock()
+            let authenticated = currentAuth(for: session)?.phase == .authenticated
+            lock.unlock()
+            if !authenticated { touch(session) }
             print("[websocket] JSON decode failed: \(error)")
             return
         }
+
+        lock.lock()
+        var rejection: String?
+        var gate = SessionAuth.Decision.pass
+        if var auth = currentAuth(for: session) {
+            rejection = auth.acceptSequence(sid: message.sid, seq: message.seq)
+            gate = auth.receive(type: message.type)
+            sessionAuth[ObjectIdentifier(session)] = (session, auth)
+        }
+        lock.unlock()
+        if let rejection {
+            print("[websocket] Dropping \(message.rawType.prefix(64)): \(rejection)")
+            return
+        }
+        if gate == .drop { return }
+        touch(session)
+
         if message.type == .unknown {
             print("[websocket] Ignoring unknown message type: \(message.rawType.prefix(64))")
             return
@@ -42,17 +63,32 @@ extension WebSocketServer {
         }
 
         lock.lock()
-        let decision = updateAuth(for: session) { $0.receive(data) }
+        let tracked = currentAuth(for: session) != nil
         lock.unlock()
-
-        switch decision {
-        case .hold:
-            return
-        case .close(let reason):
-            closeUnauthenticated(session, reason: reason)
-        default:
+        if tracked {
             deliver(message, from: session)
+        } else {
+            closeUnauthenticated(session, reason: "session is not tracked")
         }
+    }
+
+    private func touch(_ session: WebSocketSession) {
+        lock.lock()
+        lastActivity[ObjectIdentifier(session)] = Date()
+        lock.unlock()
+        DispatchQueue.main.async {
+            if AppState.shared.isConnectionWeak {
+                AppState.shared.isConnectionWeak = false
+            }
+        }
+    }
+
+    func nextSequence(for session: WebSocketSession) -> (sid: String, seq: Int64)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var auth = currentAuth(for: session), let sid = auth.serverSid, let seq = auth.nextSeq() else { return nil }
+        sessionAuth[ObjectIdentifier(session)] = (session, auth)
+        return (sid, seq)
     }
 
     private func deliver(_ message: Message, from session: WebSocketSession) {
@@ -148,13 +184,8 @@ extension WebSocketServer {
         lock.unlock()
 
         switch decision {
-        case .authenticated(let held):
+        case .authenticated:
             print("[websocket] Session \(ObjectIdentifier(session)) authenticated")
-            for data in held {
-                if let message = try? jsonDecoder.decode(Message.self, from: data) {
-                    deliver(message, from: session)
-                }
-            }
         case .close(let reason):
             closeUnauthenticated(session, reason: reason)
         default:

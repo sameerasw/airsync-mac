@@ -13,6 +13,11 @@ nonisolated enum AuthProof {
     private static let serverLabel = Data("airsync/v2/server".utf8)
     private static let clientLabel = Data("airsync/v2/client".utf8)
 
+    enum Direction: String {
+        case client
+        case server
+    }
+
     static func nonce() -> Data {
         SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
     }
@@ -34,6 +39,12 @@ nonisolated enum AuthProof {
 
     static func clientProof(key: SymmetricKey, clientNonce: Data, serverNonce: Data) -> Data {
         Data(HMAC<SHA256>.authenticationCode(for: clientLabel + clientNonce + serverNonce, using: authKey(from: key)))
+    }
+
+    static func sessionId(_ direction: Direction, key: SymmetricKey, clientNonce: Data, serverNonce: Data) -> String {
+        let label = Data("airsync/v2/session/\(direction.rawValue)".utf8)
+        let mac = HMAC<SHA256>.authenticationCode(for: label + clientNonce + serverNonce, using: authKey(from: key))
+        return Data(mac).prefix(16).base64EncodedString()
     }
 
     static func isValidClientProof(_ proof: Data, key: SymmetricKey, clientNonce: Data, serverNonce: Data) -> Bool {

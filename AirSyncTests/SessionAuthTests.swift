@@ -54,15 +54,17 @@ final class SessionAuthTests: XCTestCase {
         XCTAssertNotEqual(AuthProof.nonce(), AuthProof.nonce())
     }
 
-    func testFullSuccessReleasesHeldMessagesInOrder() {
+    func testFullSuccessAndPreAuthDrop() {
         var auth = SessionAuth()
-        XCTAssertEqual(auth.receive(Data("before".utf8)), .pass)
+        XCTAssertEqual(auth.receive(type: .device), .pass)
         XCTAssertEqual(auth.hello(clientNonce: clientNonce, key: key, serverNonce: serverNonce), .challenge(serverNonce: serverNonce, proof: serverProof))
-        XCTAssertEqual(auth.receive(Data("one".utf8)), .hold)
-        XCTAssertEqual(auth.receive(Data("two".utf8)), .hold)
-        XCTAssertEqual(auth.response(proof: clientProof, key: key), .authenticated(held: [Data("one".utf8), Data("two".utf8)]))
+        XCTAssertEqual(auth.receive(type: .device), .drop)
+        XCTAssertEqual(auth.receive(type: .notification), .drop)
+        XCTAssertEqual(auth.receive(type: .pong), .drop)
+        XCTAssertEqual(auth.receive(type: .authResponse), .pass)
+        XCTAssertEqual(auth.response(proof: clientProof, key: key), .authenticated)
         XCTAssertEqual(auth.phase, .authenticated)
-        XCTAssertEqual(auth.receive(Data("after".utf8)), .pass)
+        XCTAssertEqual(auth.receive(type: .device), .pass)
     }
 
     func testBadResponseCloses() {
@@ -77,20 +79,6 @@ final class SessionAuthTests: XCTestCase {
         XCTAssertEqual(auth.hello(clientNonce: Data(count: 16), key: key), .close("bad authHello"))
         var noKey = SessionAuth()
         XCTAssertEqual(noKey.hello(clientNonce: clientNonce, key: nil), .close("bad authHello"))
-    }
-
-    func testHeldCountLimit() {
-        var auth = challenged()
-        for _ in 0..<SessionAuth.maxHeldCount {
-            XCTAssertEqual(auth.receive(Data("x".utf8)), .hold)
-        }
-        XCTAssertEqual(auth.receive(Data("x".utf8)), .close("too much data before authentication"))
-    }
-
-    func testHeldSizeLimit() {
-        var auth = challenged()
-        XCTAssertEqual(auth.receive(Data(count: SessionAuth.maxHeldBytes)), .hold)
-        XCTAssertEqual(auth.receive(Data(count: 1)), .close("too much data before authentication"))
     }
 
     func testTimeoutDecision() {

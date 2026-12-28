@@ -88,7 +88,12 @@ extension WebSocketServer {
     }
 
     func writeSealed(_ data: Data, to session: WebSocketSession) {
-        let data = MessageEnvelope.stamp(data)
+        lock.lock()
+        defer { lock.unlock() }
+        var data = MessageEnvelope.stamp(data)
+        if let next = nextSequence(for: session) {
+            data = MessageEnvelope.sequence(data, sid: next.sid, seq: next.seq)
+        }
         if let key = symmetricKey, let encrypted = encryptData(data, using: key) {
             session.writeText(encrypted)
         } else if let message = String(data: data, encoding: .utf8) {
