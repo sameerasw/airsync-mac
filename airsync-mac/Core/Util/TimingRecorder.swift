@@ -6,8 +6,8 @@
 import Foundation
 
 nonisolated final class TimingRecorder {
-    static let header = "run,device,event,envelope_id,ble_key,type,direction,transport,size,resend,wall_ms,mono_ms,offset_ms,rtt_ms"
-    static let events: Set<String> = ["t0", "post", "t1", "t2", "t3", "t3_written", "ack", "clock"]
+    static let header = "run,device,event,envelope_id,ble_key,type,direction,transport,size,resend,seq,wall_ms,mono_ms,offset_ms,rtt_ms"
+    static let events: Set<String> = ["gen", "t0", "post", "t1", "t2", "t3", "t3_written", "ack", "clock"]
     static let types: Set<String> = ["notification", "clipboard", "ping"]
     static let directions: Set<String> = ["phone_to_mac", "mac_to_phone"]
     static let transports: Set<String> = ["wifi", "ble"]
@@ -55,7 +55,7 @@ nonisolated final class TimingRecorder {
     }
 
     func record(event: String, type: String, direction: String, transport: String,
-                envelopeId: String? = nil, bleKey: String? = nil, size: Int = 0, resend: Int = 0,
+                envelopeId: String? = nil, bleKey: String? = nil, size: Int = 0, resend: Int = 0, seq: Int? = nil,
                 offsetMs: Double? = nil, rttMs: Double? = nil, wallMs: Int64? = nil, monoMs: Int64? = nil) {
         guard enabled else { return }
         let fields = [
@@ -69,6 +69,7 @@ nonisolated final class TimingRecorder {
             Self.pick(transport, Self.transports),
             String(max(size, 0)),
             String(max(resend, 0)),
+            seq.flatMap { $0 >= 0 ? String($0) : nil } ?? "",
             String(wallMs ?? wallClock()),
             String(monoMs ?? monoClock()),
             offsetMs.map { String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), $0) } ?? "",
@@ -137,5 +138,50 @@ nonisolated enum ClockOffset {
         let rtt = Double((t4 - t1) - (t3 - t2))
         guard rtt >= 0 else { return nil }
         return Sample(offsetMs: Double((t2 - t1) + (t3 - t4)) / 2, rttMs: rtt)
+    }
+}
+
+nonisolated enum ClockProbe {
+    static let prefix = "clock|"
+
+    static func request(t1: Int64) -> String { "\(prefix)\(t1)" }
+
+    static func parseReply(_ payload: String) -> (t1: Int64, t2: Int64, t3: Int64)? {
+        guard payload.hasPrefix(prefix) else { return nil }
+        let parts = payload.dropFirst(prefix.count).split(separator: "|", omittingEmptySubsequences: false)
+        guard parts.count == 3, let t1 = Int64(parts[0]), let t2 = Int64(parts[1]), let t3 = Int64(parts[2]) else { return nil }
+        return (t1, t2, t3)
+    }
+}
+
+nonisolated struct ClipboardTestPlan: Equatable {
+    static let maxCount = 500
+    static let minIntervalMs: Int64 = 3_000
+    static let sizes = [64, 256, 1024]
+
+    var count = 100
+    var intervalMs: Int64 = 4_000
+    var jitterMs: Int64 = 0
+    var startDelayMs: Int64 = 3_000
+    var sizeBytes = 64
+
+    var valid: Bool {
+        (1...Self.maxCount).contains(count) && intervalMs >= Self.minIntervalMs && (0...intervalMs / 2).contains(jitterMs)
+            && startDelayMs >= 0 && Self.sizes.contains(sizeBytes)
+    }
+
+    var label: String { "test-clipboard-\(sizeBytes)b-\(intervalMs)ms" }
+
+    func delays<G: RandomNumberGenerator>(using generator: inout G) -> [Int64] {
+        (0..<count).map { index in
+            if index == 0 { return startDelayMs }
+            if jitterMs == 0 { return intervalMs }
+            return intervalMs + Int64.random(in: -jitterMs...jitterMs, using: &generator)
+        }
+    }
+
+    static func text(seq: Int, sizeBytes: Int) -> String {
+        let head = "AirSync timing test \(String(format: "%04d", seq)) "
+        return head + String(repeating: "x", count: max(0, sizeBytes - head.utf8.count))
     }
 }

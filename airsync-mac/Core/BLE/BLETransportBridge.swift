@@ -24,6 +24,13 @@ class BLETransportBridge {
         case BLEConstants.charNotificationDismissNotify:
             handleNotificationDismiss(payload)
         case BLEConstants.charMacControl:
+            if sealed, let reply = ClockProbe.parseReply(payload) {
+                let t4 = Int64(Date().timeIntervalSince1970 * 1000)
+                if let sample = ClockOffset.compute(t1: reply.t1, t2: reply.t2, t3: reply.t3, t4: t4) {
+                    TimingLog.shared.clock(offsetMs: sample.offsetMs, rttMs: sample.rttMs, transport: "ble")
+                }
+                return
+            }
             handleMacControl(payload)
         default:
             break

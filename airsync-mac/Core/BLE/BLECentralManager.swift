@@ -50,6 +50,18 @@ class BLECentralManager: NSObject, ObservableObject {
     var isAuthenticated: Bool {
         connectionStatus == .authenticated
     }
+
+    var isSealed: Bool {
+        sendLock.lock()
+        defer { sendLock.unlock() }
+        return cipher != nil && isAuthenticated
+    }
+
+    func sendClockProbe() {
+        guard TimingLog.shared.enabled, isSealed else { return }
+        let t1 = Int64(Date().timeIntervalSince1970 * 1000)
+        write(characteristicUUID: BLEConstants.charMediaControl, data: Data(ClockProbe.request(t1: t1).utf8))
+    }
     
     enum BLEConnectionStatus: Equatable {
         case disconnected
@@ -659,6 +671,7 @@ extension BLECentralManager: CBPeripheralDelegate {
             frameBuffers.removeAll()
         }
         completeAuthentication()
+        BLEClockSampler.shared.sessionStarted()
     }
 
     private func failChallenge() {

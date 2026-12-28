@@ -15,8 +15,9 @@ nonisolated final class TimingLog: @unchecked Sendable {
     private var flushTimer: DispatchSourceTimer?
     private var fileURL: URL?
     private var notificationKeys: [String: (envelopeId: String?, bleKey: String?)] = [:]
-    private var pendingClipboard: (wall: Int64, mono: Int64)?
+    private var pendingClipboard: (wall: Int64, mono: Int64, seq: Int?)?
     private var pendingBleEnvelope: String?
+    private var pendingTestSeq: Int?
     private var writes: [String: Int] = [:]
 
     var enabled: Bool { recorder.enabled }
@@ -26,7 +27,7 @@ nonisolated final class TimingLog: @unchecked Sendable {
             .appendingPathComponent("AirSync/Timing", isDirectory: true)
     }
 
-    func start() {
+    func start(label: String? = nil) {
         guard !recorder.enabled else { return }
         let started = Date()
         let formatter = ISO8601DateFormatter()
@@ -40,7 +41,7 @@ nonisolated final class TimingLog: @unchecked Sendable {
         lock.lock()
         fileURL = url
         lock.unlock()
-        recorder.start(label: "run-\(stamp)")
+        recorder.start(label: label.map { "\($0)-\(stamp)" } ?? "run-\(stamp)")
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
         timer.setEventHandler { [weak self] in self?.flush() }
@@ -59,6 +60,7 @@ nonisolated final class TimingLog: @unchecked Sendable {
         writes.removeAll()
         pendingClipboard = nil
         pendingBleEnvelope = nil
+        pendingTestSeq = nil
         lock.unlock()
     }
 
@@ -79,9 +81,17 @@ nonisolated final class TimingLog: @unchecked Sendable {
         recorder.record(event: event, type: type, direction: direction, transport: transport, envelopeId: envelopeId, bleKey: bleKey, size: size)
     }
 
-    func clock(offsetMs: Double, rttMs: Double) {
+    func clock(offsetMs: Double, rttMs: Double, transport: String = "wifi") {
         guard recorder.enabled else { return }
-        recorder.record(event: "clock", type: "ping", direction: "mac_to_phone", transport: "wifi", offsetMs: offsetMs, rttMs: rttMs)
+        recorder.record(event: "clock", type: "ping", direction: "mac_to_phone", transport: transport, offsetMs: offsetMs, rttMs: rttMs)
+    }
+
+    func generated(type: String, seq: Int, size: Int) {
+        guard recorder.enabled else { return }
+        lock.lock()
+        pendingTestSeq = seq
+        lock.unlock()
+        recorder.record(event: "gen", type: type, direction: "mac_to_phone", transport: "", size: size, seq: seq)
     }
 
     func bindNotification(_ notificationId: String, envelopeId: String? = nil, bleKey: String? = nil) {
@@ -105,7 +115,8 @@ nonisolated final class TimingLog: @unchecked Sendable {
     func clipboardCaptured() {
         guard recorder.enabled else { return }
         lock.lock()
-        pendingClipboard = (Int64(Date().timeIntervalSince1970 * 1000), Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000))
+        pendingClipboard = (Int64(Date().timeIntervalSince1970 * 1000), Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000), pendingTestSeq)
+        pendingTestSeq = nil
         lock.unlock()
     }
 
@@ -118,7 +129,7 @@ nonisolated final class TimingLog: @unchecked Sendable {
         lock.unlock()
         guard let start else { return }
         recorder.record(event: "t0", type: "clipboard", direction: "mac_to_phone", transport: "",
-                        envelopeId: envelopeId, size: size, wallMs: start.wall, monoMs: start.mono)
+                        envelopeId: envelopeId, size: size, seq: start.seq, wallMs: start.wall, monoMs: start.mono)
     }
 
     func sent(type: String, transport: String, envelopeId: String?, size: Int, bleKey: String? = nil) {

@@ -18,8 +18,8 @@ final class TimingRecorderTests: XCTestCase {
         let recorder = recorder()
         recorder.start(label: "bench 1")
         recorder.record(event: "t2", type: "notification", direction: "phone_to_mac", transport: "wifi", envelopeId: envelope, size: 120)
-        XCTAssertEqual(recorder.drain(), ["bench_1,mac,t2,\(envelope),,notification,phone_to_mac,wifi,120,0,1000,50,,"])
-        XCTAssertEqual(TimingRecorder.header.split(separator: ",").count, 14)
+        XCTAssertEqual(recorder.drain(), ["bench_1,mac,t2,\(envelope),,notification,phone_to_mac,wifi,120,0,,1000,50,,"])
+        XCTAssertEqual(TimingRecorder.header.split(separator: ",").count, 15)
     }
 
     func testNeverWritesFreeText() {
@@ -74,4 +74,49 @@ final class TimingRecorderTests: XCTestCase {
         XCTAssertEqual(BLECipher.seq(of: frame), 1)
         XCTAssertTrue(TimingRecorder.isBleKey("\(cipher.traceLabel):1"))
     }
+
+    func testClockProbeRoundTrip() {
+        XCTAssertEqual(ClockProbe.request(t1: 1000), "clock|1000")
+        let reply = ClockProbe.parseReply("clock|1000|1530|1532")
+        XCTAssertEqual(reply?.t1, 1000)
+        XCTAssertEqual(reply?.t2, 1530)
+        XCTAssertEqual(reply?.t3, 1532)
+        XCTAssertNil(ClockProbe.parseReply("clock|1000"))
+        XCTAssertNil(ClockProbe.parseReply("clock|a|b|c"))
+        XCTAssertNil(ClockProbe.parseReply("remote|manual_disconnect"))
+    }
+
+    func testBleClockRowUsesBleTransport() {
+        let recorder = recorder()
+        recorder.start(label: "r")
+        recorder.record(event: "clock", type: "ping", direction: "mac_to_phone", transport: "ble", offsetMs: 512, rttMs: 30)
+        XCTAssertEqual(recorder.drain(), ["r,mac,clock,,,ping,mac_to_phone,ble,0,0,,1000,50,512.000,30.000"])
+    }
+
+    func testSequenceColumn() {
+        let recorder = recorder()
+        recorder.start(label: "r")
+        recorder.record(event: "gen", type: "clipboard", direction: "mac_to_phone", transport: "", size: 64, seq: 3)
+        XCTAssertEqual(recorder.drain(), ["r,mac,gen,,,clipboard,mac_to_phone,,64,0,3,1000,50,,"])
+    }
+
+    func testClipboardTestPlan() {
+        XCTAssertTrue(ClipboardTestPlan().valid)
+        XCTAssertFalse(ClipboardTestPlan(count: 0).valid)
+        XCTAssertFalse(ClipboardTestPlan(count: 501).valid)
+        XCTAssertFalse(ClipboardTestPlan(intervalMs: 2_500).valid)
+        XCTAssertFalse(ClipboardTestPlan(intervalMs: 4_000, jitterMs: 2_500).valid)
+        XCTAssertFalse(ClipboardTestPlan(sizeBytes: 100).valid)
+        XCTAssertEqual(ClipboardTestPlan(intervalMs: 4_000, sizeBytes: 256).label, "test-clipboard-256b-4000ms")
+        for size in ClipboardTestPlan.sizes {
+            let text = ClipboardTestPlan.text(seq: 7, sizeBytes: size)
+            XCTAssertEqual(text.utf8.count, size)
+            XCTAssertTrue(text.hasPrefix("AirSync timing test 0007 "))
+        }
+        var generator = SystemRandomNumberGenerator()
+        let delays = ClipboardTestPlan(count: 50, intervalMs: 4_000, jitterMs: 400, startDelayMs: 1_000).delays(using: &generator)
+        XCTAssertEqual(delays.first, 1_000)
+        XCTAssertTrue(delays.dropFirst().allSatisfy { (3_600...4_400).contains($0) })
+    }
+
 }
