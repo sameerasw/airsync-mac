@@ -16,6 +16,10 @@ class BLECentralManager: NSObject, ObservableObject {
     private var hasAttemptedAuth = false
     private var pendingClientNonce: Data?
     private var pendingServerNonce: Data?
+    private var pendingVersion = BLEAuthPolicy.plainVersion
+    private var cipher: BLECipher?
+    private var frameBuffers: [CBUUID: BLEFrameReassembler] = [:]
+    private let sendLock = NSLock()
     private let expectedServiceCount = 4
     
     @Published var connectionStatus: BLEConnectionStatus = .disconnected
@@ -147,6 +151,7 @@ class BLECentralManager: NSObject, ObservableObject {
         isManuallyDisconnected = true
         pendingClientNonce = nil
         pendingServerNonce = nil
+        clearSession()
         
         if let peripheral = discoveredPeripheral {
             peripheral.delegate = nil
@@ -172,10 +177,24 @@ class BLECentralManager: NSObject, ObservableObject {
         resetWatchdog()
         guard let peripheral = discoveredPeripheral, let char = characteristics[characteristicUUID] else { return }
         let writeType: CBCharacteristicWriteType = char.properties.contains(.write) ? .withResponse : .withoutResponse
-        peripheral.writeValue(data, for: char, type: writeType)
+        sendLock.lock()
+        defer { sendLock.unlock() }
+        guard let cipher, characteristicUUID != BLEConstants.charAuthToken else {
+            peripheral.writeValue(data, for: char, type: writeType)
+            return
+        }
+        guard let frame = cipher.seal(data, characteristic: characteristicUUID.uuidString) else { return }
+        let maxLength = peripheral.maximumWriteValueLength(for: .withoutResponse)
+        for chunk in BLEFrameReassembler.split(frame, maxValueLength: maxLength) {
+            peripheral.writeValue(chunk, for: char, type: writeType)
+        }
     }
-    
+
     func writeChunked(characteristicUUID: CBUUID, payload: String) {
+        if cipher != nil {
+            write(characteristicUUID: characteristicUUID, data: Data(payload.utf8))
+            return
+        }
         let mtu = discoveredPeripheral?.maximumWriteValueLength(for: .withoutResponse) ?? 20
         let chunks = BLEChunkUtil.splitIntoChunks(payload: payload, mtu: mtu)
         for chunk in chunks {
@@ -243,9 +262,17 @@ class BLECentralManager: NSObject, ObservableObject {
             self.characteristics.removeAll()
             self.discoveredServices.removeAll()
             self.hasAttemptedAuth = false
+            self.clearSession()
         }
     }
     
+    private func clearSession() {
+        sendLock.lock()
+        cipher = nil
+        sendLock.unlock()
+        frameBuffers.removeAll()
+    }
+
     private func resetWatchdog() {
         DispatchQueue.main.async { [weak self] in
             self?.watchdogTimer?.invalidate()
@@ -323,7 +350,8 @@ extension BLECentralManager: CBCentralManagerDelegate {
                 self.characteristics.removeAll()
                 self.discoveredServices.removeAll()
                 self.hasAttemptedAuth = false
-                
+                self.clearSession()
+
                 if AppState.shared.isBLEAutoConnectEnabled && !self.isManuallyDisconnected {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                         self.startScanning()
@@ -341,6 +369,7 @@ extension BLECentralManager: CBCentralManagerDelegate {
         requestedServices.removeAll()
         characteristics.removeAll()
         hasAttemptedAuth = false
+        clearSession()
         let name = peripheral.name ?? "Unknown Device"
         let maxWrite = peripheral.maximumWriteValueLength(for: .withoutResponse)
         print("[BLE] Connected to \(name), Max Write Length: \(maxWrite)")
@@ -362,7 +391,8 @@ extension BLECentralManager: CBCentralManagerDelegate {
         characteristics.removeAll()
         discoveredServices.removeAll()
         hasAttemptedAuth = false
-        
+        clearSession()
+
         // Retry scanning after a delay
         if AppState.shared.isBLEAutoConnectEnabled && !isManuallyDisconnected {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
@@ -388,6 +418,7 @@ extension BLECentralManager: CBCentralManagerDelegate {
         discoveredServices.removeAll()
         requestedServices.removeAll()
         hasAttemptedAuth = false
+        clearSession()
         
         DispatchQueue.main.async {
             if AppState.shared.device?.ipAddress == "Bluetooth LE" || AppState.shared.device?.ipAddress == "BLE" {
@@ -458,7 +489,8 @@ extension BLECentralManager: CBPeripheralDelegate {
             print("[BLE] Attempting authentication...")
             // Challenge-response only: the token itself is never sent, so there is nothing to replay and no
             // fallback for a peripheral to ask for it. A phone from before this scheme has to be updated.
-            guard UserDefaults.standard.integer(forKey: "bleAuthVersion") >= 2 else {
+            guard let opcode = BLEAuthPolicy.helloOpcode(phoneVersion: UserDefaults.standard.integer(forKey: "bleAuthVersion")),
+                  let version = BLEAuthPolicy.version(forHello: opcode) else {
                 print("[BLE] The phone's AirSync is too old for secure Bluetooth login. Update it and connect once over Wi-Fi.")
                 disconnect()
                 return
@@ -470,7 +502,9 @@ extension BLECentralManager: CBPeripheralDelegate {
             guard status == errSecSuccess else { disconnect(); return }
             pendingClientNonce = nonce
             pendingServerNonce = nil
-            write(characteristicUUID: BLEConstants.charAuthToken, data: Data([BLEConstants.authHello]) + nonce)
+            pendingVersion = version
+            clearSession()
+            write(characteristicUUID: BLEConstants.charAuthToken, data: Data([opcode]) + nonce)
         } else {
             print("[BLE] Auth token is empty, skipping auth and disconnecting because they have never paired")
             disconnect()
@@ -485,13 +519,14 @@ extension BLECentralManager: CBPeripheralDelegate {
         }
         let proofSize = BLEConstants.authProofBytes
         if pendingServerNonce == nil {
-            guard data.count == 1 + BLEConstants.authNonceBytes, data.first == BLEConstants.authHello else {
+            guard data.count == 1 + BLEConstants.authNonceBytes,
+                  let opcode = data.first, BLEAuthPolicy.version(forHello: opcode) == pendingVersion else {
                 failChallenge()
                 return
             }
             let serverNonce = Data(data.dropFirst())
             pendingServerNonce = serverNonce
-            let proof = Self.authProof(label: "C", token: tokenData, clientNonce: clientNonce, serverNonce: serverNonce)
+            let proof = BLEAuthPolicy.proof(label: "C", version: pendingVersion, token: tokenData, clientNonce: clientNonce, serverNonce: serverNonce)
             write(characteristicUUID: BLEConstants.charAuthToken, data: Data([BLEConstants.authProof]) + proof)
             return
         }
@@ -501,16 +536,27 @@ extension BLECentralManager: CBPeripheralDelegate {
             return
         }
         // The phone proves it knows the token too, so a look-alike peripheral cannot just say "success"
-        let expected = Self.authProof(label: "S", token: tokenData, clientNonce: clientNonce, serverNonce: serverNonce)
+        let expected = BLEAuthPolicy.proof(label: "S", version: pendingVersion, token: tokenData, clientNonce: clientNonce, serverNonce: serverNonce)
         let received = Data(data.dropFirst())
         let matches = zip(expected, received).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
         pendingClientNonce = nil
         pendingServerNonce = nil
-        if matches {
-            completeAuthentication()
-        } else {
+        guard matches else {
             failChallenge()
+            return
         }
+        if pendingVersion >= BLEAuthPolicy.encryptedVersion {
+            guard let keyBase64 = WebSocketServer.shared.getSymmetricKeyBase64(),
+                  let pairingKey = Data(base64Encoded: keyBase64) else {
+                failChallenge()
+                return
+            }
+            sendLock.lock()
+            cipher = BLECipher(pairingKey: pairingKey, macNonce: clientNonce, phoneNonce: serverNonce)
+            sendLock.unlock()
+            frameBuffers.removeAll()
+        }
+        completeAuthentication()
     }
 
     private func failChallenge() {
@@ -518,14 +564,6 @@ extension BLECentralManager: CBPeripheralDelegate {
         pendingClientNonce = nil
         pendingServerNonce = nil
         connectionStatus = .connected
-    }
-
-    private static func authProof(label: Character, token: Data, clientNonce: Data, serverNonce: Data) -> Data {
-        var message = Data(label.asciiValue.map { [$0] } ?? [])
-        message.append(clientNonce)
-        message.append(serverNonce)
-        let code = HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: token))
-        return Data(code.prefix(BLEConstants.authProofBytes))
     }
 
     private func completeAuthentication() {
@@ -565,7 +603,12 @@ extension BLECentralManager: CBPeripheralDelegate {
         }
         resetWatchdog()
         guard let data = characteristic.value else { return }
-        
+
+        if let cipher, characteristic.uuid != BLEConstants.charAuthResult {
+            handleSealedUpdate(cipher: cipher, uuid: characteristic.uuid, data: data)
+            return
+        }
+
         switch characteristic.uuid {
         case BLEConstants.charAuthResult:
             if pendingClientNonce != nil {
@@ -641,6 +684,29 @@ extension BLECentralManager: CBPeripheralDelegate {
         }
     }
     
+    private func handleSealedUpdate(cipher: BLECipher, uuid: CBUUID, data: Data) {
+        guard let frame = frameBuffers[uuid, default: BLEFrameReassembler()].add(data) else { return }
+        guard let plain = cipher.open(frame, characteristic: uuid.uuidString) else {
+            print("[BLE] Dropping frame on \(uuid): failed to open")
+            return
+        }
+        switch uuid {
+        case BLEConstants.charBatteryLevel:
+            let level = Int(plain.first ?? 0)
+            DispatchQueue.main.async {
+                if AppState.shared.status == nil {
+                    AppState.shared.status = DeviceStatus(battery: DeviceStatus.Battery(level: level, isCharging: false), isPaired: true, music: nil)
+                } else {
+                    AppState.shared.status?.battery.level = level
+                }
+            }
+        case BLEConstants.charNotificationData, BLEConstants.charMediaState, BLEConstants.charClipboardDataNotify, BLEConstants.charDeviceName, BLEConstants.charNotificationDismissNotify, BLEConstants.charMacControl:
+            BLETransportBridge.shared.handleIncoming(uuid: uuid, payload: String(decoding: plain, as: UTF8.self))
+        default:
+            break
+        }
+    }
+
     private func handleChunkedUpdate(uuid: CBUUID, data: Data) {
         guard let (current, total) = BLEChunkUtil.parseHeader(from: data) else { return }
         let payload = BLEChunkUtil.getPayload(from: data)

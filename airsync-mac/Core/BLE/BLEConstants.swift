@@ -1,7 +1,7 @@
 import Foundation
 import CoreBluetooth
 
-struct BLEConstants {
+nonisolated struct BLEConstants {
     private static let uuidBase = "-7461-4694-8146-2162624a682c"
 
     // Services
@@ -43,6 +43,7 @@ struct BLEConstants {
     // Challenge-response auth (bleAuthVersion 2); a bare token write is no longer used
     static let authHello: UInt8 = 0x02
     static let authProof: UInt8 = 0x03
+    static let authHelloEncrypted: UInt8 = 0x04
     static let authNonceBytes = 16
     static let authProofBytes = 16
 

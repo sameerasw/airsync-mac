@@ -109,6 +109,8 @@
 		B9F4C1042F7A1C2000D1E501 /* Exceptions for "airsync-mac" folder in "AirSyncTests" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Core/BLE/BLECipher.swift,
+				Core/BLE/BLEConstants.swift,
 				Core/Util/Crypto/AuthProof.swift,
 				Core/Util/Crypto/CryptoUtil.swift,
 				Core/WebSocket/AnyDecodable.swift,
