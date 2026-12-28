@@ -23,6 +23,9 @@ class WebSocketServer: ObservableObject {
     internal var lastActivity: [ObjectIdentifier: Date] = [:]
     internal var sessionAuth: [ObjectIdentifier: (session: WebSocketSession, auth: SessionAuth)] = [:]
     internal let authenticatedDevices = AuthenticatedDevices()
+    internal var outbox = Outbox()
+    internal var recentIds = RecentIds()
+    internal weak var outboxSession: WebSocketSession?
     internal let activityTimeout: TimeInterval = 20.0
     
     /// Numeric IP of the connected phone's WebSocket session (the real socket peer, not the IP the
@@ -327,6 +330,7 @@ class WebSocketServer: ObservableObject {
 
     func resetSymmetricKey() {
         authenticatedDevices.removeAll()
+        clearOutbox()
         SecretValue.remove("encryptionKey")
         loadOrGenerateSymmetricKey()
     }
@@ -337,6 +341,7 @@ class WebSocketServer: ObservableObject {
     }
 
     func setEncryptionKey(base64Key: String) {
+        clearOutbox()
         if let data = Data(base64Encoded: base64Key) {
             symmetricKey = SymmetricKey(data: data)
         }

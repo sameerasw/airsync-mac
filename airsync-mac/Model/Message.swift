@@ -44,6 +44,7 @@ enum MessageType: String, Codable {
     case authHello
     case authChallenge
     case authResponse
+    case ack
     case unknown
 }
 

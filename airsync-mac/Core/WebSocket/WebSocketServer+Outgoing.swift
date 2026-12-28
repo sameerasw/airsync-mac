@@ -36,6 +36,57 @@ extension WebSocketServer {
         return true
     }
 
+    @discardableResult
+    func sendTracked(_ json: Data, kind: Outbox.Kind) -> Bool {
+        let id = UUID()
+        let now = Date()
+        let payload = MessageEnvelope.stamp(json, id: id, ts: Int64(now.timeIntervalSince1970 * 1000))
+        var item = Outbox.Item(id: id.uuidString.lowercased(), kind: kind, payload: payload, createdAt: now)
+
+        lock.lock()
+        defer { lock.unlock() }
+        let primary = activeSessions.first { ObjectIdentifier($0) == primarySessionID }
+        if let primary, outboxSession !== primary, outbox.add(item, now: now) { return true }
+        let verified = primaryIsAuthenticated()
+        let sent = sendDataToFirstAvailable(payload)
+        if sent {
+            if verified {
+                item.written = true
+                outbox.add(item, now: now)
+            }
+        } else if !BLECentralManager.shared.isAuthenticated {
+            outbox.add(item, now: now)
+        }
+        return sent
+    }
+
+    func flushOutbox(deviceId: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let primary = activeSessions.first(where: { ObjectIdentifier($0) == primarySessionID }),
+              outboxSession !== primary else { return }
+        outbox.bind(deviceId.isEmpty ? "legacy" : deviceId)
+        let verified = primaryIsAuthenticated()
+        for item in outbox.pending() {
+            writeSealed(item.payload, to: primary)
+            if verified { outbox.markWritten(item.id) } else { outbox.remove(item.id) }
+        }
+        outboxSession = primary
+    }
+
+    func clearOutbox() {
+        lock.lock()
+        outbox.clear()
+        outboxSession = nil
+        lock.unlock()
+    }
+
+    func noteIncomingClipboard() {
+        lock.lock()
+        outbox.noteIncomingClipboard()
+        lock.unlock()
+    }
+
     func writeSealed(_ data: Data, to session: WebSocketSession) {
         let data = MessageEnvelope.stamp(data)
         if let key = symmetricKey, let encrypted = encryptData(data, using: key) {
@@ -53,7 +104,8 @@ extension WebSocketServer {
         
         do {
             let jsonData = try JSONSerialization.data(withJSONObject: messageDict, options: [])
-            let sent = sendDataToFirstAvailable(jsonData)
+            let tracked = type == "notificationAction" || type == "dismissNotification"
+            let sent = tracked ? sendTracked(jsonData, kind: .action) : sendDataToFirstAvailable(jsonData)
             if !sent && BLECentralManager.shared.isAuthenticated {
                 sendOverBLE(type: type, data: data)
             }
@@ -256,7 +308,7 @@ extension WebSocketServer {
     }
 
     func sendClipboardUpdate(_ message: String) {
-        let sent = sendToFirstAvailable(message: message)
+        let sent = sendTracked(Data(message.utf8), kind: .clipboard)
         if !sent && BLECentralManager.shared.isAuthenticated {
              // Extract text if possible or just send raw
              if let data = message.data(using: .utf8),

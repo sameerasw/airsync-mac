@@ -63,7 +63,7 @@ extension WebSocketServer {
             handleBrowseData(message)
         case .userDisconnected:
             handleUserDisconnected()
-        case .volumeControl, .macVolume, .toggleAppNotif, .browseLs, .wakeUpRequest, .macMediaControlResponse, .macInfo, .callControl, .pong, .authHello, .authChallenge, .authResponse, .unknown:
+        case .volumeControl, .macVolume, .toggleAppNotif, .browseLs, .wakeUpRequest, .macMediaControlResponse, .macInfo, .callControl, .pong, .authHello, .authChallenge, .authResponse, .ack, .unknown:
             // Outgoing or unexpected messages
             break
         }
@@ -262,6 +262,7 @@ extension WebSocketServer {
             }
             
             sendMacInfoResponse()
+            flushOutbox(deviceId: deviceId)
         }
     }
 

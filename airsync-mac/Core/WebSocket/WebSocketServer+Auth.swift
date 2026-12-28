@@ -56,6 +56,35 @@ extension WebSocketServer {
     }
 
     private func deliver(_ message: Message, from session: WebSocketSession) {
+        if message.type == .ack {
+            lock.lock()
+            if currentAuth(for: session)?.phase == .authenticated,
+               let id = (message.data.value as? [String: Any])?["id"] as? String {
+                outbox.ack(id)
+            }
+            lock.unlock()
+            return
+        }
+        if [.notification, .notificationUpdate, .clipboardUpdate].contains(message.type),
+           let id = message.id, Outbox.isValidId(id) {
+            lock.lock()
+            let tracked = currentAuth(for: session)?.phase == .authenticated
+            let first = !tracked || recentIds.firstSighting(id)
+            if tracked && !first { writeSealed(Outbox.ackJSON(id), to: session) }
+            lock.unlock()
+            guard first else { return }
+            if tracked {
+                DispatchQueue.main.async {
+                    self.handleMessage(message, session: session)
+                    self.lock.lock()
+                    if self.activeSessions.contains(where: { $0 === session }) {
+                        self.writeSealed(Outbox.ackJSON(id), to: session)
+                    }
+                    self.lock.unlock()
+                }
+                return
+            }
+        }
         if message.type == .device {
             let dict = message.data.value as? [String: Any]
             let deviceId = dict?["id"] as? String
@@ -131,6 +160,13 @@ extension WebSocketServer {
         default:
             break
         }
+    }
+
+    func primaryIsAuthenticated() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let primary = activeSessions.first(where: { ObjectIdentifier($0) == primarySessionID }) else { return false }
+        return currentAuth(for: primary)?.phase == .authenticated
     }
 
     private func currentAuth(for session: WebSocketSession) -> SessionAuth? {

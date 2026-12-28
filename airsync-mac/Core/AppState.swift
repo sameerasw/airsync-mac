@@ -1255,6 +1255,7 @@ class AppState: ObservableObject {
             if manual {
                 UserDefaults.standard.isManuallyDisconnected = true
                 WebSocketServer.shared.sendDisconnectRequest()
+                WebSocketServer.shared.clearOutbox()
             }
 
             self.isNativeMirroring = false
@@ -1584,6 +1585,7 @@ class AppState: ObservableObject {
     private static let sensitiveClipboardLifetime: TimeInterval = 90
 
     func updateClipboardFromAndroid(_ text: String, sensitive: Bool = false) {
+        WebSocketServer.shared.noteIncomingClipboard()
         let pasteboard = NSPasteboard.general
         if sensitive {
             // Keep it on this Mac only (no Universal Clipboard) and mark it per nspasteboard.org so

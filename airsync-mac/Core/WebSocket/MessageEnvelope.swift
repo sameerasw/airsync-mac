@@ -15,6 +15,7 @@ nonisolated enum MessageEnvelope {
               json[start] == UInt8(ascii: "{"), json[end] == UInt8(ascii: "}") else { return json }
 
         let body = json[json.index(after: start)...end].firstIndex(where: { !isSpace($0) })
+        if let body, json[body...].starts(with: Data("\"v\"".utf8)) { return json }
         var out = Data("{\"v\":\(version),\"id\":\"\(id.uuidString.lowercased())\",\"ts\":\(ts)".utf8)
         out.reserveCapacity(json.count + out.count + 1)
         if body != end { out.append(UInt8(ascii: ",")) }
