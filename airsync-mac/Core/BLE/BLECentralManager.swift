@@ -198,6 +198,9 @@ class BLECentralManager: NSObject, ObservableObject {
             return
         }
         guard let frame = cipher.seal(data, characteristic: characteristicUUID.uuidString) else { return }
+        if characteristicUUID == BLEConstants.charClipboardDataWrite {
+            TimingLog.shared.sent(type: "clipboard", transport: "ble", envelopeId: nil, size: data.count, bleKey: "\(cipher.traceLabel):\(BLECipher.seq(of: frame))")
+        }
         let maxLength = peripheral.maximumWriteValueLength(for: .withoutResponse)
         for chunk in BLEFrameReassembler.split(frame, maxValueLength: maxLength) {
             peripheral.writeValue(chunk, for: char, type: writeType)
@@ -850,7 +853,8 @@ extension BLECentralManager: CBPeripheralDelegate {
                 }
             }
         case BLEConstants.charNotificationData, BLEConstants.charMediaState, BLEConstants.charClipboardDataNotify, BLEConstants.charDeviceName, BLEConstants.charNotificationDismissNotify, BLEConstants.charMacControl:
-            BLETransportBridge.shared.handleIncoming(uuid: uuid, payload: String(decoding: plain, as: UTF8.self))
+            BLETransportBridge.shared.handleIncoming(uuid: uuid, payload: String(decoding: plain, as: UTF8.self), sealed: true,
+                                                     traceKey: "\(cipher.traceLabel):\(BLECipher.seq(of: frame))")
         default:
             break
         }

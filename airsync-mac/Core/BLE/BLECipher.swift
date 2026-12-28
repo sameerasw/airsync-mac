@@ -13,6 +13,7 @@ nonisolated final class BLECipher {
 
     private let sendKey: SymmetricKey
     private let receiveKey: SymmetricKey
+    let traceLabel: String
     private let lock = NSLock()
     private var sendSeq: UInt64 = 0
     private var lastAccepted: [String: UInt64] = [:]
@@ -23,6 +24,11 @@ nonisolated final class BLECipher {
         let macKey = SymmetricKey(data: Self.hmac(root, Data("airsync/v2/ble/mac".utf8) + macNonce + phoneNonce))
         sendKey = isMac ? macKey : phoneKey
         receiveKey = isMac ? phoneKey : macKey
+        traceLabel = Self.hmac(phoneKey, Data("airsync/v2/ble/trace".utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func seq(of frame: Data) -> UInt64 {
+        Data(frame).dropFirst().prefix(8).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
     }
 
     func seal(_ plain: Data, characteristic: String) -> Data? {

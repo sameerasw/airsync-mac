@@ -115,6 +115,7 @@
 				Core/Util/CLI/StreamLineBuffer.swift,
 				Core/Util/Crypto/AuthProof.swift,
 				Core/Util/Crypto/CryptoUtil.swift,
+				Core/Util/TimingRecorder.swift,
 				Core/WebSocket/AnyDecodable.swift,
 				Core/WebSocket/MessageEnvelope.swift,
 				Core/WebSocket/Outbox.swift,

@@ -226,5 +226,9 @@
   "connectionMode.nearby": "Nearby",
   "settings.connectionMode.network.info": "Uses local area network only. Bluetooth LE is disabled.",
   "settings.connectionMode.dynamic.info": "Uses Wi-Fi and Bluetooth LE with automatic fallback and switching.",
-  "settings.connectionMode.nearby.info": "Uses Bluetooth LE only. Local network discovery is disabled."
+  "settings.connectionMode.nearby.info": "Uses Bluetooth LE only. Local network discovery is disabled.",
+  "about.timing.title": "Timing logs",
+  "about.timing.description": "Records message timings for latency tests. No message content is recorded.",
+  "about.timing.show": "Show Logs",
+  "about.timing.clear": "Clear Logs"
 }

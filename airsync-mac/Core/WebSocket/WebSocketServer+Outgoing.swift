@@ -35,6 +35,7 @@ extension WebSocketServer {
         let now = Date()
         let payload = MessageEnvelope.stamp(json, id: id, ts: Int64(now.timeIntervalSince1970 * 1000))
         var item = Outbox.Item(id: id.uuidString.lowercased(), kind: kind, payload: payload, createdAt: now)
+        if kind == .clipboard { TimingLog.shared.bindClipboard(envelopeId: item.id, size: payload.count) }
 
         lock.lock()
         defer { lock.unlock() }
@@ -42,6 +43,9 @@ extension WebSocketServer {
         if let primary, outboxSession !== primary, outbox.add(item, now: now) { return true }
         let verified = primaryIsAuthenticated()
         let sent = sendDataToFirstAvailable(payload)
+        if sent, kind == .clipboard {
+            TimingLog.shared.sent(type: "clipboard", transport: "wifi", envelopeId: item.id, size: payload.count)
+        }
         if sent {
             if verified {
                 item.written = true
@@ -62,6 +66,9 @@ extension WebSocketServer {
         let verified = primaryIsAuthenticated()
         for item in outbox.pending() {
             writeSealed(item.payload, to: primary)
+            if item.kind == .clipboard {
+                TimingLog.shared.sent(type: "clipboard", transport: "wifi", envelopeId: item.id, size: item.payload.count)
+            }
             if verified { outbox.markWritten(item.id) } else { outbox.remove(item.id) }
         }
         outboxSession = primary
@@ -118,7 +125,9 @@ extension WebSocketServer {
         case "notificationAction":
             if let id = data["id"] as? String, let name = data["name"] as? String {
                 let text = data["text"] as? String ?? ""
-                let payload = "\(id)|\(name)|\(text)"
+                let payload = [id, name, text]
+                    .map { $0.replacingOccurrences(of: BLEConstants.delimiter, with: " ") }
+                    .joined(separator: BLEConstants.delimiter)
                 BLECentralManager.shared.writeChunked(characteristicUUID: BLEConstants.charNotificationAction, payload: payload)
             }
         case "mediaControl":

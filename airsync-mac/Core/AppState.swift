@@ -1482,6 +1482,7 @@ class AppState: ObservableObject {
                 print("[state] (notification) Failed to post native notification: \(error)")
                 return
             }
+            TimingLog.shared.notificationAdded(id)
             DispatchQueue.main.async { self.postedNIDs.insert(id) }
         }
     }
@@ -1552,6 +1553,7 @@ class AppState: ObservableObject {
                     // Password managers (Bitwarden, 1Password, KeePassXC) mark secrets as concealed.
                     let concealed = pasteboard.types?.contains(
                         NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) ?? false
+                    if !concealed { TimingLog.shared.clipboardCaptured() }
                     self.sendClipboardToAndroid(text: copiedString, sensitive: concealed)
                     print("[state] (clipboard) updated (\(copiedString.count) chars, sensitive=\(concealed))")
                 }

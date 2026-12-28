@@ -36,6 +36,7 @@ extension WebSocketServer {
         }
         if gate == .drop { return }
         touch(session)
+        recordTiming(message, size: data.count)
 
         if message.type == .unknown {
             print("[websocket] Ignoring unknown message type: \(message.rawType.prefix(64))")
@@ -72,6 +73,29 @@ extension WebSocketServer {
         }
     }
 
+    private func recordTiming(_ message: Message, size: Int) {
+        let timing = TimingLog.shared
+        guard timing.enabled else { return }
+        let dict = message.data.value as? [String: Any]
+        switch message.type {
+        case .pong:
+            let received = Int64(Date().timeIntervalSince1970 * 1000)
+            if let t1 = (dict?["t1"] as? NSNumber)?.int64Value,
+               let t2 = (dict?["t2"] as? NSNumber)?.int64Value,
+               let t3 = (dict?["t3"] as? NSNumber)?.int64Value,
+               let sample = ClockOffset.compute(t1: t1, t2: t2, t3: t3, t4: received) {
+                timing.clock(offsetMs: sample.offsetMs, rttMs: sample.rttMs)
+            }
+        case .notification:
+            timing.event("t2", type: "notification", direction: "phone_to_mac", transport: "wifi", envelopeId: message.id, size: size)
+            if let nid = dict?["id"] as? String { timing.bindNotification(nid, envelopeId: message.id) }
+        case .clipboardUpdate:
+            timing.event("t2", type: "clipboard", direction: "phone_to_mac", transport: "wifi", envelopeId: message.id, size: size)
+        default:
+            break
+        }
+    }
+
     private func touch(_ session: WebSocketSession) {
         lock.lock()
         lastActivity[ObjectIdentifier(session)] = Date()
@@ -97,6 +121,7 @@ extension WebSocketServer {
             if currentAuth(for: session)?.phase == .authenticated,
                let id = (message.data.value as? [String: Any])?["id"] as? String {
                 outbox.ack(id)
+                TimingLog.shared.event("ack", type: "", direction: "mac_to_phone", transport: "wifi", envelopeId: id)
             }
             lock.unlock()
             return

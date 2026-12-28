@@ -706,6 +706,7 @@ extension WebSocketServer {
            let text = dict["text"] as? String {
             let sensitive = (dict["sensitive"] as? Bool) ?? false
             AppState.shared.updateClipboardFromAndroid(text, sensitive: sensitive)
+            TimingLog.shared.event("t3_written", type: "clipboard", direction: "phone_to_mac", transport: "wifi", envelopeId: message.id)
         }
     }
 

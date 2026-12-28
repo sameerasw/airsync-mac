@@ -136,7 +136,9 @@ extension WebSocketServer {
                 }
             }
             
-            let pingJson = "{\"type\":\"ping\",\"data\":{}}"
+            let pingJson = TimingLog.shared.enabled
+                ? "{\"type\":\"ping\",\"data\":{\"t1\":\(Int64(Date().timeIntervalSince1970 * 1000))}}"
+                : "{\"type\":\"ping\",\"data\":{}}"
             
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 guard let self = self else { return }

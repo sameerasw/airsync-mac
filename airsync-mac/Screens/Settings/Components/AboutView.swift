@@ -8,6 +8,8 @@
 import SwiftUI
 
 struct AboutView: View {
+    @State private var timingEnabled = TimingLog.shared.enabled
+    private let timingLog = TimingLog.shared
     let onClose: () -> Void
 
     var body: some View {
@@ -99,6 +101,42 @@ struct AboutView: View {
                 }
 
                 Divider()
+
+                HStack {
+                    Toggle(isOn: Binding(
+                        get: { timingEnabled },
+                        set: { enabled in
+                            if enabled { timingLog.start() } else { timingLog.stop() }
+                            timingEnabled = timingLog.enabled
+                        }
+                    )) {
+                        VStack(alignment: .leading) {
+                            Text(L("about.timing.title"))
+                            Text(L("about.timing.description"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .toggleStyle(.switch)
+
+                    Spacer()
+
+                    GlassButtonView(
+                        label: L("about.timing.show"),
+                        systemImage: "folder",
+                        action: { timingLog.reveal() }
+                    )
+
+                    GlassButtonView(
+                        label: L("about.timing.clear"),
+                        systemImage: "trash",
+                        action: {
+                            timingLog.clear()
+                            timingEnabled = false
+                        }
+                    )
+                }
+                .padding(.horizontal)
 
                 HStack {
                     Spacer()
