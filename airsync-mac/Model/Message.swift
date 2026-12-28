@@ -40,6 +40,10 @@ enum MessageType: String, Codable {
     // file browser
     case browseLs
     case browseData
+    // websocket authentication
+    case authHello
+    case authChallenge
+    case authResponse
     case unknown
 }
 

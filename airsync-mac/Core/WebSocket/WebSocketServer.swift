@@ -21,6 +21,8 @@ class WebSocketServer: ObservableObject {
     internal var pingTimer: Timer?
     internal let pingInterval: TimeInterval = 4.5
     internal var lastActivity: [ObjectIdentifier: Date] = [:]
+    internal var sessionAuth: [ObjectIdentifier: (session: WebSocketSession, auth: SessionAuth)] = [:]
+    internal let authenticatedDevices = AuthenticatedDevices()
     internal let activityTimeout: TimeInterval = 20.0
     
     /// Numeric IP of the connected phone's WebSocket session (the real socket peer, not the IP the
@@ -71,7 +73,7 @@ class WebSocketServer: ObservableObject {
     internal let networkMonitorQueue = DispatchQueue(label: "com.airsync.networkmonitor", qos: .utility)
     internal let networkCheckInterval: TimeInterval = 10.0
     internal let lock = NSRecursiveLock()
-    private let jsonDecoder = JSONDecoder()
+    internal let jsonDecoder = JSONDecoder()
     
     internal var servers: [String: HttpServer] = [:]
     internal var isListeningOnAll = false
@@ -200,6 +202,7 @@ class WebSocketServer: ObservableObject {
         let known = activeSessions
         stopAllServers()
         activeSessions.removeAll()
+        sessionAuth.removeAll()
         primarySessionID = nil
         stopPing()
         lock.unlock()
@@ -246,25 +249,7 @@ class WebSocketServer: ObservableObject {
                     }
                 }
 
-                do {
-                    let message = try self.jsonDecoder.decode(Message.self, from: data)
-                    if message.type == .unknown {
-                        print("[websocket] Ignoring unknown message type: \(message.rawType.prefix(64))")
-                        return
-                    }
-                    if message.type == .pong { return }
-                    if message.type == .status {
-                        // Pong / keepalive check
-                        if let dict = message.data.value as? [String: Any],
-                           (dict["type"] as? String) == "pong" {
-                            return
-                        }
-                    }
-
-                    DispatchQueue.main.async { self.handleMessage(message, session: session) }
-                } catch {
-                    print("[websocket] JSON decode failed: \(error)")
-                }
+                self.receive(data, from: session)
             },
             binary: { [weak self] session, _ in
                 self?.lock.lock()
@@ -281,6 +266,7 @@ class WebSocketServer: ObservableObject {
                 self.lock.lock()
                 let sessionId = ObjectIdentifier(session)
                 self.lastActivity[sessionId] = Date()
+                self.sessionAuth[sessionId] = (session, SessionAuth())
                 self.activeSessions.append(session)
                 let sessionCount = self.activeSessions.count
                 self.lock.unlock()
@@ -298,6 +284,9 @@ class WebSocketServer: ObservableObject {
                 guard let self = self else { return }
                 self.lock.lock()
                 self.activeSessions.removeAll(where: { $0 === session })
+                if self.sessionAuth[ObjectIdentifier(session)]?.session === session {
+                    self.sessionAuth.removeValue(forKey: ObjectIdentifier(session))
+                }
                 let sessionCount = self.activeSessions.count
                 let wasPrimary = (ObjectIdentifier(session) == self.primarySessionID)
                 if wasPrimary { self.primarySessionID = nil }
@@ -337,6 +326,7 @@ class WebSocketServer: ObservableObject {
     }
 
     func resetSymmetricKey() {
+        authenticatedDevices.removeAll()
         SecretValue.remove("encryptionKey")
         loadOrGenerateSymmetricKey()
     }

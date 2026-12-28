@@ -48,7 +48,6 @@ extension WebSocketServer {
         self.lock.lock()
         let sessions = activeSessions
         let timeout = self.activityTimeout
-        let key = self.symmetricKey
         let primary = self.primarySessionID
         self.lock.unlock()
         
@@ -145,12 +144,7 @@ extension WebSocketServer {
                 defer { self.lock.unlock() }
                 // The session may have been closed (restartServer, eviction) after the ping was queued.
                 guard self.activeSessions.contains(where: { $0 === session }) else { return }
-                let ping = MessageEnvelope.stamp(Data(pingJson.utf8))
-                if let key = key, let encrypted = encryptData(ping, using: key) {
-                    session.writeText(encrypted)
-                } else {
-                    session.writeText(String(decoding: ping, as: UTF8.self))
-                }
+                self.writeSealed(Data(pingJson.utf8), to: session)
             }
         }
     }

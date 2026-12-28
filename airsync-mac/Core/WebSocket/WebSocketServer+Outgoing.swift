@@ -32,15 +32,17 @@ extension WebSocketServer {
               let session = activeSessions.first(where: { ObjectIdentifier($0) == pId }) else {
             return false
         }
-        let key = symmetricKey
-        let data = MessageEnvelope.stamp(data)
+        writeSealed(data, to: session)
+        return true
+    }
 
-        if let key = key, let encrypted = encryptData(data, using: key) {
+    func writeSealed(_ data: Data, to session: WebSocketSession) {
+        let data = MessageEnvelope.stamp(data)
+        if let key = symmetricKey, let encrypted = encryptData(data, using: key) {
             session.writeText(encrypted)
         } else if let message = String(data: data, encoding: .utf8) {
             session.writeText(message)
         }
-        return true
     }
 
     private func sendMessage(type: String, data: [String: Any]) {
