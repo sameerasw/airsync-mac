@@ -252,6 +252,7 @@ class WebSocketServer: ObservableObject {
             },
             connected: { [weak self] session in
                 guard let self = self else { return }
+                Self.disableNagle(session.socket)
                 self.lock.lock()
                 let sessionId = ObjectIdentifier(session)
                 self.lastActivity[sessionId] = Date()
@@ -398,4 +399,15 @@ class WebSocketServer: ObservableObject {
             }
         }
     }
+
+    // Swifter writes each frame as three send() calls and leaves Nagle on, so small frames such as
+    // acks and pongs wait for the phone's delayed ACK.
+    static func disableNagle(_ socket: Swifter.Socket) {
+        guard let fd = Mirror(reflecting: socket).children.first(where: { $0.label == "socketFileDescriptor" })?.value as? Int32 else {
+            return
+        }
+        var enabled: Int32 = 1
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, socklen_t(MemoryLayout<Int32>.size))
+    }
+
 }

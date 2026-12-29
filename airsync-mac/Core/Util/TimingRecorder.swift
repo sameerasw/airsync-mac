@@ -8,7 +8,7 @@ import Foundation
 nonisolated final class TimingRecorder {
     static let header = "run,device,event,envelope_id,ble_key,type,direction,transport,size,resend,seq,wall_ms,mono_ms,offset_ms,rtt_ms"
     static let events: Set<String> = ["gen", "t0", "post", "t1", "t2", "t3", "t3_written", "ack", "clock"]
-    static let types: Set<String> = ["notification", "clipboard", "ping"]
+    static let types: Set<String> = ["notification", "dismissal", "clipboard", "ping"]
     static let directions: Set<String> = ["phone_to_mac", "mac_to_phone"]
     static let transports: Set<String> = ["wifi", "ble"]
 
@@ -102,7 +102,7 @@ nonisolated final class TimingRecorder {
 
     static func sanitizeLabel(_ label: String) -> String {
         let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
-        let cleaned = String(label.map { allowed.contains($0) ? $0 : "_" }.prefix(40))
+        let cleaned = String(label.map { allowed.contains($0) ? $0 : "_" }.prefix(64))
         return cleaned.isEmpty ? "run" : cleaned
     }
 
