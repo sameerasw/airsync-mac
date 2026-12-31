@@ -12,6 +12,14 @@ import Combine
 import UserNotifications
 import AVFoundation
 
+enum MirroringProtocolMode: String, CaseIterable, Identifiable {
+    case scrcpy
+    case androidNative
+    case samsungPhoneLink
+
+    var id: String { rawValue }
+}
+
 class AppState: ObservableObject {
     static let shared = AppState()
     
@@ -49,6 +57,7 @@ class AppState: ObservableObject {
     init() {
         self.deviceAdbSerials = UserDefaults.standard.dictionary(forKey: "deviceAdbSerials") as? [String: String] ?? [:]
         self.selectedWiredSerial = UserDefaults.standard.string(forKey: "selectedWiredSerial")
+        self.samsungPhoneLinkDeviceIds = Set(UserDefaults.standard.stringArray(forKey: "samsungPhoneLinkDeviceIds") ?? [])
 
         let isPlusLoaded = UserDefaults.standard.bool(forKey: "isPlus")
         self.isPlus = isPlusLoaded
@@ -127,8 +136,22 @@ class AppState: ObservableObject {
         self.scrcpyResolution = res
 
         self.useADBWhenPossible = UserDefaults.standard.object(forKey: "useADBWhenPossible") == nil ? true : UserDefaults.standard.bool(forKey: "useADBWhenPossible")
-        self.useNativeMirroringByDefault = UserDefaults.standard.bool(forKey: "useNativeMirroringByDefault")
-        self.useNativeDesktopMirroringByDefault = UserDefaults.standard.bool(forKey: "useNativeDesktopMirroringByDefault")
+        let savedNativeDefault = UserDefaults.standard.bool(forKey: "useNativeMirroringByDefault")
+        self.useNativeMirroringByDefault = savedNativeDefault
+        if let savedProtoRaw = UserDefaults.standard.string(forKey: "mirroringProtocolMode"),
+           let savedProto = MirroringProtocolMode(rawValue: savedProtoRaw) {
+            self.mirroringProtocolMode = savedProto
+        } else {
+            self.mirroringProtocolMode = savedNativeDefault ? .androidNative : .scrcpy
+        }
+        let savedNativeDesktopDefault = UserDefaults.standard.bool(forKey: "useNativeDesktopMirroringByDefault")
+        self.useNativeDesktopMirroringByDefault = savedNativeDesktopDefault
+        if let savedDesktopProtoRaw = UserDefaults.standard.string(forKey: "desktopMirroringProtocolMode"),
+           let savedDesktopProto = MirroringProtocolMode(rawValue: savedDesktopProtoRaw) {
+            self.desktopMirroringProtocolMode = savedDesktopProto
+        } else {
+            self.desktopMirroringProtocolMode = savedNativeDesktopDefault ? .androidNative : .scrcpy
+        }
         self.isMusicCardHidden = UserDefaults.standard.bool(forKey: "isMusicCardHidden")
         
         self.disableAllAIFeatures = UserDefaults.standard.bool(forKey: "disableAllAIFeatures")
@@ -424,6 +447,25 @@ class AppState: ObservableObject {
     @Published var adbConnectionMode: ADBConnectionMode? = nil
     
     @Published var recentApps: [AndroidApp] = []
+    @Published var samsungPhoneLinkDeviceIds: Set<String> = [] {
+        didSet {
+            UserDefaults.standard.set(Array(samsungPhoneLinkDeviceIds), forKey: "samsungPhoneLinkDeviceIds")
+        }
+    }
+
+    var isSamsungDevice: Bool {
+        device?.isSamsung == true
+    }
+
+    var shouldUsePhoneLinkMirroring: Bool {
+        if mirroringProtocolMode == .samsungPhoneLink {
+            return true
+        }
+        if UserDefaults.standard.string(forKey: "mirroringProtocolMode") == nil && isSamsungDevice {
+            return true
+        }
+        return false
+    }
     @Published var isNativeMirroring: Bool = false {
         didSet {
             if isNativeMirroring {
@@ -860,9 +902,37 @@ class AppState: ObservableObject {
         }
     }
 
+    @Published var mirroringProtocolMode: MirroringProtocolMode {
+        didSet {
+            UserDefaults.standard.set(mirroringProtocolMode.rawValue, forKey: "mirroringProtocolMode")
+            switch mirroringProtocolMode {
+            case .scrcpy:
+                if useNativeMirroringByDefault { useNativeMirroringByDefault = false }
+            case .androidNative:
+                if !useNativeMirroringByDefault { useNativeMirroringByDefault = true }
+            case .samsungPhoneLink:
+                break
+            }
+        }
+    }
+
     @Published var useNativeDesktopMirroringByDefault: Bool {
         didSet {
             UserDefaults.standard.set(useNativeDesktopMirroringByDefault, forKey: "useNativeDesktopMirroringByDefault")
+        }
+    }
+
+    @Published var desktopMirroringProtocolMode: MirroringProtocolMode {
+        didSet {
+            UserDefaults.standard.set(desktopMirroringProtocolMode.rawValue, forKey: "desktopMirroringProtocolMode")
+            switch desktopMirroringProtocolMode {
+            case .scrcpy:
+                if useNativeDesktopMirroringByDefault { useNativeDesktopMirroringByDefault = false }
+            case .androidNative:
+                if !useNativeDesktopMirroringByDefault { useNativeDesktopMirroringByDefault = true }
+            case .samsungPhoneLink:
+                break
+            }
         }
     }
 
@@ -1225,6 +1295,12 @@ class AppState: ObservableObject {
     }
 
     func sendCallAction(_ eventId: String, action: String) {
+        if eventId.hasPrefix("pl_call_") {
+            Task { @MainActor in
+                PhoneLinkManager.shared.handleCallActionFromAirSync(eventId, action: action)
+            }
+            return
+        }
         WebSocketServer.shared.sendCallAction(eventId: eventId, action: action)
     }
 
@@ -1423,7 +1499,8 @@ class AppState: ObservableObject {
         // Build action list (Android actions + optional View action if mirroring conditions)
         let actionDefinitions: [NotificationAction] = actions
         var includeView = false
-        if let pkg = package, pkg != "com.sameerasw.airsync", adbConnected, mirroringPlus {
+        if let pkg = package, pkg != "com.sameerasw.airsync",
+           (adbConnected && mirroringPlus) || (shouldUsePhoneLinkMirroring && PhoneLinkManager.shared.canMirror) {
             includeView = true
         }
 
@@ -1736,9 +1813,14 @@ class AppState: ObservableObject {
         // Try opening configured Mac app or web fallback first
         let openedOnMac = MacAppLaunchManager.open(package: notif.package)
         
-        // If not opened on Mac, fall back to scrcpy mirroring if available
+        // If not opened on Mac, fall back to mirroring if available
         if !openedOnMac {
-            if self.device != nil && self.adbConnected &&
+            if self.shouldUsePhoneLinkMirroring &&
+               PhoneLinkManager.shared.canMirror &&
+               !notif.package.isEmpty &&
+               notif.package != "com.sameerasw.airsync" {
+                PhoneLinkManager.shared.mirrorApp(packageName: notif.package)
+            } else if self.device != nil && self.adbConnected &&
                notif.package != "" &&
                notif.package != "com.sameerasw.airsync" &&
                self.mirroringPlus {

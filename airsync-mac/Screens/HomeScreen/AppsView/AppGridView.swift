@@ -6,20 +6,33 @@
 //
 // Refactored into separate structs to fix compiler type-checking performance
 
+import PhoneLinkEngine
+import PhoneLinkKit
 import SwiftUI
 
 struct AppGridView: View {
     @ObservedObject var appState = AppState.shared
+    @ObservedObject var phoneLink = PhoneLinkManager.shared
     @State private var searchText: String = ""
     @FocusState private var isSearchFocused: Bool
     @State private var launchingPackageName: String? = nil
 
+    private var availableApps: [AndroidApp] {
+        if !appState.androidApps.isEmpty {
+            return Array(appState.androidApps.values)
+        }
+        return phoneLink.phoneApps.apps.map {
+            AndroidApp(packageName: $0.packageName, name: $0.name, iconUrl: nil, listening: true, systemApp: false)
+        }
+    }
+
     var filteredApps: [AndroidApp] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apps = availableApps
         if query.isEmpty {
-            return Array(appState.androidApps.values)
+            return apps
         } else {
-            return appState.androidApps.values.filter {
+            return apps.filter {
                 $0.name.localizedCaseInsensitiveContains(query)
             }
         }
@@ -64,7 +77,10 @@ struct AppGridView: View {
                                 isHighlighted: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && index == 0,
                                 isLaunching: launchingPackageName == app.packageName,
                                 onLaunch: {
-                                    launchApp(app)
+                                    launchApp(app, desktop: false)
+                                },
+                                onLaunchDesktop: {
+                                    launchApp(app, desktop: true)
                                 }
                             )
                         }
@@ -100,7 +116,7 @@ struct AppGridView: View {
                             .focused($isSearchFocused)
                             .onSubmit {
                                 if let firstApp = sortedAppsList.first {
-                                    launchApp(firstApp)
+                                    launchApp(firstApp, desktop: false)
                                 }
                             }
                             .onExitCommand {
@@ -152,7 +168,22 @@ struct AppGridView: View {
         }
     }
 
-    private func launchApp(_ app: AndroidApp) {
+    private func launchApp(_ app: AndroidApp, desktop: Bool = false) {
+        if appState.shouldUsePhoneLinkMirroring || (!appState.adbConnected && phoneLink.canMirror) {
+            launchingPackageName = app.packageName
+            appState.trackAppUse(app)
+            if desktop {
+                PhoneLinkManager.shared.mirrorApp(packageName: app.packageName)
+            } else {
+                PhoneLinkManager.shared.mirrorPhoneScreen()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                if launchingPackageName == app.packageName {
+                    launchingPackageName = nil
+                }
+            }
+            return
+        }
         if let device = appState.device, appState.adbConnected {
             launchingPackageName = app.packageName
             appState.trackAppUse(app)
@@ -160,6 +191,7 @@ struct AppGridView: View {
                 ip: device.ipAddress,
                 port: appState.adbPort,
                 deviceName: device.name,
+                desktop: desktop,
                 package: app.packageName
             )
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
@@ -181,6 +213,7 @@ private struct AppGridItemView: View {
     let isHighlighted: Bool
     let isLaunching: Bool
     let onLaunch: () -> Void
+    let onLaunchDesktop: () -> Void
     @ObservedObject var appState = AppState.shared
 
     var body: some View {
@@ -202,7 +235,7 @@ private struct AppGridItemView: View {
             }
             .onTapGesture(perform: onLaunch)
             .contextMenu {
-                AppContextMenuContent(app: app)
+                AppContextMenuContent(app: app, onLaunchDesktop: onLaunchDesktop)
             }
             .onDrag(createDragProvider)
 
@@ -261,6 +294,12 @@ private struct AppIconButtonView: View {
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 48, height: 48)
                     .cornerRadius(8)
+            } else if let nsIcon = PhoneLinkManager.shared.phoneApps.icon(for: app.packageName) {
+                Image(nsImage: nsIcon)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 48, height: 48)
+                    .cornerRadius(8)
             } else {
                 Image(systemName: "app.badge")
                     .resizable()
@@ -281,6 +320,7 @@ private struct AppIconButtonView: View {
 // MARK: - Context Menu
 private struct AppContextMenuContent: View {
     let app: AndroidApp
+    let onLaunchDesktop: () -> Void
     @ObservedObject var appState = AppState.shared
 
     var isPinned: Bool {
@@ -288,6 +328,14 @@ private struct AppContextMenuContent: View {
     }
 
     var body: some View {
+        Button {
+            onLaunchDesktop()
+        } label: {
+            Label("Open in Desktop Mode", systemImage: "macwindow")
+        }
+
+        Divider()
+
         // Pin/Unpin option (only for Plus members)
 //        if appState.isPlus {
 //            if !isPinned {

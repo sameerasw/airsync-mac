@@ -136,6 +136,8 @@ extension WebSocketServer {
             let version = dict["version"] as? String ?? "2.0.0"
             let adbPorts = dict["adbPorts"] as? [String] ?? []
             let deviceId = dict["id"] as? String ?? ""
+            let manufacturer = (dict["manufacturer"] as? String) ?? (dict["brand"] as? String)
+            let model = dict["model"] as? String
 
             AppState.shared.device = Device(
                 name: name,
@@ -143,7 +145,9 @@ extension WebSocketServer {
                 port: port,
                 version: version,
                 adbPorts: adbPorts,
-                deviceId: deviceId
+                deviceId: deviceId,
+                manufacturer: manufacturer,
+                model: model
             )
 
             if let isLocked = dict["isLocked"] as? Bool {

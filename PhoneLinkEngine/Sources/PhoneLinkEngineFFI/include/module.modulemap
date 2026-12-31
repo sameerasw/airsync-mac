@@ -1,0 +1,91 @@
+module phonelink_engineFFI {
+    header "phonelink_engineFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}
+module phonelink_coreFFI {
+    header "phonelink_coreFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}
+module phonelink_featuresFFI {
+    header "phonelink_featuresFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}
+module phonelink_phone_appsFFI {
+    header "phonelink_phone_appsFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}
+module phonelink_device_statusFFI {
+    header "phonelink_device_statusFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}
+module phonelink_bluetoothFFI {
+    header "phonelink_bluetoothFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}
+module phonelink_hotspotFFI {
+    header "phonelink_hotspotFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}
+module phonelink_screen_mirroringFFI {
+    header "phonelink_screen_mirroringFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}
+module phonelink_clipboardFFI {
+    header "phonelink_clipboardFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}
+module phonelink_connected_cameraFFI {
+    header "phonelink_connected_cameraFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}
+module phonelink_messagingFFI {
+    header "phonelink_messagingFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}
+module phonelink_remote_controlFFI {
+    header "phonelink_remote_controlFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}
+module phonelink_wallpaperFFI {
+    header "phonelink_wallpaperFFI.h"
+    export *
+    use "Darwin"
+    use "_Builtin_stdbool"
+    use "_Builtin_stdint"
+}

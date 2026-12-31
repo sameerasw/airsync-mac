@@ -508,17 +508,21 @@ struct ADBConnector {
 
                     let displayArg = "/\(dpi)"
 
-                    if desktop ?? true {
+                    let isDesktop = desktop ?? false
+                    if isDesktop {
                         args.append("--new-display=\(displayArg)")
                         args.append("-x")
-                    } else if package == nil {
-                        // Only add max-size for regular mirror
+                    } else {
                         args.append("--max-size=\(resolution)")
                     }
 
                     if let pkg = package {
-                        args.append(contentsOf: ["--new-display=\(displayArg)", "--start-app=\(pkg)", "--no-vd-system-decorations", "-x"])
-                        if continueApp { args.append("--no-vd-destroy-content") }
+                        if isDesktop {
+                            args.append(contentsOf: ["--start-app=\(pkg)", "--no-vd-system-decorations"])
+                            if continueApp { args.append("--no-vd-destroy-content") }
+                        } else {
+                            args.append("--start-app=\(pkg)")
+                        }
                     }
 
                     logBinaryDetection("Launching scrcpy: \(scrcpyPath) \(args.joined(separator: " "))")

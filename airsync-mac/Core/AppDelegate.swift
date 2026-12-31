@@ -17,7 +17,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var menuBarManager: MenuBarManager?
 
-    func applicationWillTerminate() {
+    func applicationWillTerminate(_ notification: Foundation.Notification) {
+        PhoneLinkManager.shared.closeAllMirrorWindows()
+        let group = DispatchGroup()
+        group.enter()
+        Task { @MainActor in
+            await PhoneLinkManager.shared.stop()
+            group.leave()
+        }
+        _ = group.wait(timeout: .now() + 2.0)
         AppState.shared.disconnectDevice()
         if AppState.shared.adbConnected {
             ADBConnector.disconnectADB()
@@ -61,6 +69,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Initialize Quick Share
         _ = QuickShareManager.shared
+
+        // Initialize Samsung Phone Link engine if previously signed in
+        PhoneLinkManager.shared.startIfNeeded()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                PhoneLinkManager.shared.setForeground(true)
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                PhoneLinkManager.shared.setForeground(false)
+            }
+        }
 
         // Register all app shortcuts' global (KeyboardShortcuts/Carbon) handlers, enabled per
         // the user's chosen scope. Carbon hotkey registration — unlike an NSEvent global

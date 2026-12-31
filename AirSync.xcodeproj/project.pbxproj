@@ -24,6 +24,8 @@
 		B9C3181E2E37AA1D00367F16 /* QRCode in Frameworks */ = {isa = PBXBuildFile; productRef = B9C3181D2E37AA1D00367F16 /* QRCode */; };
 		B9D742FC2E39CF850053128A /* Swifter in Frameworks */ = {isa = PBXBuildFile; productRef = B9D742FB2E39CF850053128A /* Swifter */; };
 		B9E423832FBD914900526D40 /* scrcpy-server in Resources */ = {isa = PBXBuildFile; fileRef = B9E423822FBD914900526D40 /* scrcpy-server */; };
+		PL0000030000000000000001 /* PhoneLinkEngine in Frameworks */ = {isa = PBXBuildFile; productRef = PL0000020000000000000001 /* PhoneLinkEngine */; };
+		PL0000030000000000000002 /* PhoneLinkKit in Frameworks */ = {isa = PBXBuildFile; productRef = PL0000020000000000000002 /* PhoneLinkKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -157,6 +159,8 @@
 				B949716B2F62525800F59BC9 /* SwiftProtobufPluginLibrary in Frameworks */,
 				B94971632F6250DE00F59BC9 /* ASN1 in Frameworks */,
 				B98CBE7B2FE6935F00C950DA /* Installations in Frameworks */,
+				PL0000030000000000000001 /* PhoneLinkEngine in Frameworks */,
+				PL0000030000000000000002 /* PhoneLinkKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -263,6 +267,8 @@
 				B98CBE7A2FE6935F00C950DA /* Installations */,
 				B98CBE7F2FE69D9000C950DA /* Sparkle */,
 				B9AA00022FEB0002000AA002 /* KeyboardShortcuts */,
+				PL0000020000000000000001 /* PhoneLinkEngine */,
+				PL0000020000000000000002 /* PhoneLinkKit */,
 			);
 			productName = "airsync-mac";
 			productReference = B9673B572E35A2A1006D284A /* AirSync.app */;
@@ -331,6 +337,7 @@
 				B98CBE792FE6932800C950DA /* XCRemoteSwiftPackageReference "KSCrash" */,
 				B98CBE7E2FE69D9000C950DA /* XCRemoteSwiftPackageReference "Sparkle" */,
 				B9AA00012FEB0001000AA001 /* XCRemoteSwiftPackageReference "KeyboardShortcuts" */,
+				PL0000010000000000000001 /* XCLocalSwiftPackageReference "PhoneLinkEngine" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B9673B582E35A2A1006D284A /* Products */;
@@ -484,7 +491,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 34;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = WCB4HTANA6;
+				DEVELOPMENT_TEAM = TD49A7CHD2;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -531,7 +538,7 @@
 				CODE_SIGN_ENTITLEMENTS = AirSyncShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 33;
-				DEVELOPMENT_TEAM = WCB4HTANA6;
+				DEVELOPMENT_TEAM = TD49A7CHD2;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = NO;
@@ -572,7 +579,7 @@
 				CODE_SIGN_ENTITLEMENTS = AirSyncShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 33;
-				DEVELOPMENT_TEAM = WCB4HTANA6;
+				DEVELOPMENT_TEAM = TD49A7CHD2;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = NO;
@@ -612,7 +619,7 @@
 				CODE_SIGN_ENTITLEMENTS = AirSyncShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 33;
-				DEVELOPMENT_TEAM = WCB4HTANA6;
+				DEVELOPMENT_TEAM = TD49A7CHD2;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = NO;
@@ -786,7 +793,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 34;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = WCB4HTANA6;
+				DEVELOPMENT_TEAM = TD49A7CHD2;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -839,7 +846,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 34;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = WCB4HTANA6;
+				DEVELOPMENT_TEAM = TD49A7CHD2;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -886,7 +893,7 @@
 				CODE_SIGN_ENTITLEMENTS = AirSyncWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 33;
-				DEVELOPMENT_TEAM = WCB4HTANA6;
+				DEVELOPMENT_TEAM = TD49A7CHD2;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -920,7 +927,7 @@
 				CODE_SIGN_ENTITLEMENTS = AirSyncWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 33;
-				DEVELOPMENT_TEAM = WCB4HTANA6;
+				DEVELOPMENT_TEAM = TD49A7CHD2;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -954,7 +961,7 @@
 				CODE_SIGN_ENTITLEMENTS = AirSyncWidgetExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 33;
-				DEVELOPMENT_TEAM = WCB4HTANA6;
+				DEVELOPMENT_TEAM = TD49A7CHD2;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -1024,6 +1031,13 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		PL0000010000000000000001 /* XCLocalSwiftPackageReference "PhoneLinkEngine" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = PhoneLinkEngine;
+		};
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
 		B949715E2F62509A00F59BC9 /* XCRemoteSwiftPackageReference "BigInt" */ = {
@@ -1163,6 +1177,14 @@
 			isa = XCSwiftPackageProductDependency;
 			package = B9D742FA2E39CF850053128A /* XCRemoteSwiftPackageReference "swifter" */;
 			productName = Swifter;
+		};
+		PL0000020000000000000001 /* PhoneLinkEngine */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PhoneLinkEngine;
+		};
+		PL0000020000000000000002 /* PhoneLinkKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PhoneLinkKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

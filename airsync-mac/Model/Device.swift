@@ -16,9 +16,11 @@ struct Device: Codable, Hashable, Identifiable {
     let version: String
     let adbPorts: [String]
     let deviceId: String
+    var manufacturer: String? = nil
+    var model: String? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case name, ipAddress, port, version, adbPorts, deviceId
+        case name, ipAddress, port, version, adbPorts, deviceId, manufacturer, model
     }
 }
 
@@ -29,6 +31,30 @@ extension Device {
     
     var isRegularConnection: Bool {
         return !ipAddress.isEmpty && !isBLE
+    }
+
+    var isSamsung: Bool {
+        if let manufacturer, manufacturer.localizedCaseInsensitiveContains("samsung") {
+            return true
+        }
+        if let model, Self.matchesSamsungIdentifier(model) {
+            return true
+        }
+        if Self.matchesSamsungIdentifier(name) {
+            return true
+        }
+        if !deviceId.isEmpty, AppState.shared.samsungPhoneLinkDeviceIds.contains(deviceId) {
+            return true
+        }
+        return false
+    }
+
+    private static func matchesSamsungIdentifier(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        return lower.contains("samsung")
+            || lower.contains("galaxy")
+            || lower.hasPrefix("sm-")
+            || lower.contains(" sm-")
     }
 }
 

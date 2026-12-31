@@ -1,0 +1,21 @@
+syntax = "proto3";
+package platform_sdk.v1;
+
+enum ProtoPlatformCapabilities {
+  PROTO_PLATFORM_CAPABILITIES_UNSPECIFIED = 0;
+  PROTO_PLATFORM_CAPABILITIES_SESSION_VALIDATION = 1;
+  PROTO_PLATFORM_CAPABILITIES_PERSISTENT_MESSAGE_CHANNEL = 2;
+  PROTO_PLATFORM_CAPABILITIES_NANO_TRANSPORT_PREFERENCE = 3;
+  PROTO_PLATFORM_CAPABILITIES_SESSION_RECONNECT_WAKE = 4;
+}
+
+message ProtoPlatformSessionValidationRequest {
+  repeated platform_sdk.v1.ProtoPlatformCapabilities platform_capabilities = 1;
+}
+
+message ProtoPlatformSessionValidationResponse {
+  repeated platform_sdk.v1.ProtoPlatformCapabilities platform_capabilities = 1;
+  int32 persistent_messaging_channel_version = 2;
+  int32 nano_transport_preference_version = 3;
+}
+

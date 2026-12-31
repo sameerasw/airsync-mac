@@ -26,7 +26,7 @@ struct ScreenView: View {
                 TimeView()
             Spacer()
 
-            if appState.adbConnected {
+            if appState.adbConnected || (appState.shouldUsePhoneLinkMirroring && PhoneLinkManager.shared.canMirror) {
                 RecentAppsGridView()
                     .transition(.asymmetric(
                         insertion: .opacity.combined(with: .scale(scale: 0.9)),

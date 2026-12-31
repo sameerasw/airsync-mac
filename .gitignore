@@ -76,3 +76,12 @@ AGENTS.md
 docs/plans/
 build.log
 *.trace
+.build/
+phone-link-engine/target/
+phone-link-engine/tests/
+phone-link-engine/golden/
+phone-link-engine/scripts/
+phone-link-engine/clippy.toml
+phone-link-engine/rustfmt.toml
+phone-link-engine/README.md
+PhoneLinkEngine/Lib/

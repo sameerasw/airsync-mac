@@ -10,6 +10,7 @@ import AppKit
 
 struct MirroringSettingsView: View {
     @ObservedObject var appState = AppState.shared
+    @ObservedObject var phoneLink = PhoneLinkManager.shared
     @AppStorage("scrcpyOnTop") private var scrcpyOnTop = false
     @AppStorage("stayAwake") private var stayAwake = false
     @AppStorage("turnScreenOff") private var turnScreenOff = false
@@ -43,9 +44,15 @@ struct MirroringSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                if appState.isSamsungDevice || phoneLink.isRunning {
+                    samsungPhoneLinkBanner
+                }
                 if appState.isPlus {
                     unlockedMirroringViewContent
                 } else {
+                    if phoneLink.isRunning || appState.isSamsungDevice {
+                        mirroringProtocolPickerCard
+                    }
                     androidMirroringSection
                     lockedMirroringViewContent
                 }
@@ -59,6 +66,28 @@ struct MirroringSettingsView: View {
             xCoords = coords.indices.contains(0) ? coords[0] : "0"
             yCoords = coords.indices.contains(1) ? coords[1] : "0"
         }
+    }
+
+    private var samsungPhoneLinkBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "laptopcomputer.and.iphone")
+                .font(.title2)
+                .foregroundColor(.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Samsung Device Detected — Phone Link Mirroring Active")
+                    .font(.headline)
+                Text("Samsung devices mirror natively via the Phone Link protocol without ADB or scrcpy.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            Button("Manage Phone Link") {
+                appState.selectedSettingsTab = .samsungPhoneLink
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding()
+        .glassBoxIfAvailable(radius: 18)
     }
 
     private var androidMirroringSection: some View {
@@ -164,47 +193,73 @@ struct MirroringSettingsView: View {
         }
     }
 
-    private var unlockedMirroringViewContent: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(spacing: 16) {
-                HStack{
-                    Label(L("settings.mirroring.defaultMode"), systemImage: "iphone")
-                    Spacer()
-                    Picker("", selection: $appState.useNativeMirroringByDefault) {
-                        Text(L("settings.mirroring.scrcpy.title")).tag(false)
-                        Text(L("settings.mirroring.native.title")).tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .controlSize(.large)
+    private var mirroringProtocolPickerCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(L("settings.mirroring.defaultMode"), systemImage: "iphone")
+                Spacer()
+                Picker("", selection: $appState.mirroringProtocolMode) {
+                    Text(L("settings.mirroring.scrcpy.title")).tag(MirroringProtocolMode.scrcpy)
+                    Text(L("settings.mirroring.native.title")).tag(MirroringProtocolMode.androidNative)
+                    Text("Samsung Phone Link").tag(MirroringProtocolMode.samsungPhoneLink)
                 }
+                .pickerStyle(.segmented)
+                .controlSize(.large)
+            }
 
-                if(appState.useNativeMirroringByDefault) {
-                    Text(L("settings.mirroring.native.info"))
+            switch appState.mirroringProtocolMode {
+            case .scrcpy:
+                Text(L("settings.mirroring.scrcpy.info"))
+                    .font(.caption)
+            case .androidNative:
+                Text(L("settings.mirroring.native.info"))
+                    .font(.caption)
+            case .samsungPhoneLink:
+                HStack {
+                    Text("Uses Microsoft Phone Link (Link to Windows) protocol — non-ADB, no scrcpy required.")
                         .font(.caption)
-                } else {
-                    Text(L("settings.mirroring.scrcpy.info"))
-                        .font(.caption)
+                    Spacer()
+                    if !phoneLink.canMirror {
+                        Button("Connect Phone Link…") {
+                            appState.selectedSettingsTab = .samsungPhoneLink
+                        }
+                        .controlSize(.small)
+                    }
                 }
             }
-            .padding()
-            .glassBoxIfAvailable(radius: 18)
+        }
+        .padding()
+        .glassBoxIfAvailable(radius: 18)
+    }
+
+    private var unlockedMirroringViewContent: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            mirroringProtocolPickerCard
 
             VStack(spacing: 16) {
                 HStack{
                     Label(L("settings.mirroring.desktop.defaultMode"), systemImage: "desktopcomputer")
                     Spacer()
-                    Picker("", selection: $appState.useNativeDesktopMirroringByDefault) {
-                        Text(L("settings.mirroring.scrcpy.title")).tag(false)
-                        Text(L("settings.mirroring.native.title")).tag(true)
+                    Picker("", selection: $appState.desktopMirroringProtocolMode) {
+                        Text(L("settings.mirroring.scrcpy.title")).tag(MirroringProtocolMode.scrcpy)
+                        Text(L("settings.mirroring.native.title")).tag(MirroringProtocolMode.androidNative)
+                        Text("Samsung Phone Link").tag(MirroringProtocolMode.samsungPhoneLink)
                     }
                     .pickerStyle(.segmented)
                     .controlSize(.large)
                 }
 
-                Text(appState.useNativeDesktopMirroringByDefault
-                     ? "Uses the built-in stream for desktop mode — no scrcpy binary required."
-                     : "Launches desktop mode via the scrcpy binary.")
-                    .font(.caption)
+                switch appState.desktopMirroringProtocolMode {
+                case .scrcpy:
+                    Text("Launches desktop mode via the scrcpy binary.")
+                        .font(.caption)
+                case .androidNative:
+                    Text("Uses the built-in stream for desktop mode — no scrcpy binary required.")
+                        .font(.caption)
+                case .samsungPhoneLink:
+                    Text("Uses Samsung Phone Link (Link to Windows) for native non-ADB mirroring.")
+                        .font(.caption)
+                }
             }
             .padding()
             .glassBoxIfAvailable(radius: 18)

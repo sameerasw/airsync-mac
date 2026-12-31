@@ -5,10 +5,12 @@
 //  Created by Sameera Sandakelum on 2025-07-27.
 //
 
+import PhoneLinkKit
 import SwiftUI
 
 struct PhoneView: View {
     @ObservedObject var appState = AppState.shared
+    @ObservedObject var phoneLink = PhoneLinkManager.shared
     @State private var displayedImage: NSImage?
 
     private var safeRatio: CGFloat {
@@ -62,6 +64,7 @@ struct PhoneView: View {
             .onChange(of: appState.status?.music?.isPlaying) { updateImage() }
             .onChange(of: appState.status?.music?.albumArt) { updateImage() }
             .onChange(of: AppState.shared.currentDeviceWallpaperBase64) { updateImage() }
+            .onChange(of: phoneLink.wallpaper.image) { updateImage() }
             .onChange(of: appState.isSidebarMirroring) { _, _ in updateImage() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -70,13 +73,18 @@ struct PhoneView: View {
     private func updateImage() {
         let base64 = (appState.status?.music?.isPlaying ?? false)
             ? appState.status?.music?.albumArt
-            : AppState.shared.currentDeviceWallpaperBase64
+            : (AppState.shared.currentDeviceWallpaperBase64 ?? UserDefaults.standard.string(forKey: "lastCachedWallpaperBase64"))
 
-        guard let base64 = base64,
-              let data = Data(base64Encoded: base64.stripBase64Prefix()),
-              let nsImage = NSImage(data: data) else { return }
-        // Setting displayedImage triggers fade in representable
-        displayedImage = nsImage
+        if let base64 = base64,
+           let data = Data(base64Encoded: base64.stripBase64Prefix()),
+           let nsImage = NSImage(data: data) {
+            displayedImage = nsImage
+            return
+        }
+
+        if let plWallpaper = phoneLink.wallpaper.image {
+            displayedImage = plWallpaper
+        }
     }
 }
 
