@@ -254,8 +254,10 @@ public class QuickShareManager: NSObject, ObservableObject, MainAppDelegate, Sha
         // The phone's own connection can be down for a few seconds just then (it reconnects after a
         // silent spell, and a share often comes right in it). Without it the sender cannot be checked,
         // so the transfer would go to a prompt nobody expects while the phone waits. Wait for it first.
+        // Only for a name a phone has connected with before, so other senders are prompted at once.
         if AppState.shared.autoAcceptQuickShare, senderHost != nil,
            phoneHost == nil || AppState.shared.device == nil,
+           QuickConnectManager.shared.lastConnectedDevices.values.contains(where: { $0.name == device.name }),
            Date().timeIntervalSince(since) < Self.phoneReturnWait {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 self?.obtainUserConsent(for: transfer, from: device, remoteHost: remoteHost, since: since)
