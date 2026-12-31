@@ -1255,6 +1255,7 @@ class AppState: ObservableObject {
             if manual {
                 UserDefaults.standard.isManuallyDisconnected = true
                 WebSocketServer.shared.sendDisconnectRequest()
+                WebSocketServer.shared.clearOutbox()
             }
 
             self.isNativeMirroring = false
@@ -1481,6 +1482,7 @@ class AppState: ObservableObject {
                 print("[state] (notification) Failed to post native notification: \(error)")
                 return
             }
+            TimingLog.shared.notificationAdded(id)
             DispatchQueue.main.async { self.postedNIDs.insert(id) }
         }
     }
@@ -1551,6 +1553,7 @@ class AppState: ObservableObject {
                     // Password managers (Bitwarden, 1Password, KeePassXC) mark secrets as concealed.
                     let concealed = pasteboard.types?.contains(
                         NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) ?? false
+                    if !concealed { TimingLog.shared.clipboardCaptured() }
                     self.sendClipboardToAndroid(text: copiedString, sensitive: concealed)
                     print("[state] (clipboard) updated (\(copiedString.count) chars, sensitive=\(concealed))")
                 }
@@ -1584,6 +1587,7 @@ class AppState: ObservableObject {
     private static let sensitiveClipboardLifetime: TimeInterval = 90
 
     func updateClipboardFromAndroid(_ text: String, sensitive: Bool = false) {
+        WebSocketServer.shared.noteIncomingClipboard()
         let pasteboard = NSPasteboard.general
         if sensitive {
             // Keep it on this Mac only (no Universal Clipboard) and mark it per nspasteboard.org so

@@ -21,6 +21,11 @@ class WebSocketServer: ObservableObject {
     internal var pingTimer: Timer?
     internal let pingInterval: TimeInterval = 4.5
     internal var lastActivity: [ObjectIdentifier: Date] = [:]
+    internal var sessionAuth: [ObjectIdentifier: (session: WebSocketSession, auth: SessionAuth)] = [:]
+    internal let authenticatedDevices = AuthenticatedDevices()
+    internal var outbox = Outbox()
+    internal var recentIds = RecentIds()
+    internal weak var outboxSession: WebSocketSession?
     internal let activityTimeout: TimeInterval = 20.0
     
     /// Numeric IP of the connected phone's WebSocket session (the real socket peer, not the IP the
@@ -71,7 +76,7 @@ class WebSocketServer: ObservableObject {
     internal let networkMonitorQueue = DispatchQueue(label: "com.airsync.networkmonitor", qos: .utility)
     internal let networkCheckInterval: TimeInterval = 10.0
     internal let lock = NSRecursiveLock()
-    private let jsonDecoder = JSONDecoder()
+    internal let jsonDecoder = JSONDecoder()
     
     internal var servers: [String: HttpServer] = [:]
     internal var isListeningOnAll = false
@@ -200,6 +205,7 @@ class WebSocketServer: ObservableObject {
         let known = activeSessions
         stopAllServers()
         activeSessions.removeAll()
+        sessionAuth.removeAll()
         primarySessionID = nil
         stopPing()
         lock.unlock()
@@ -220,47 +226,19 @@ class WebSocketServer: ObservableObject {
         server["/socket"] = websocket(
             text: { [weak self] session, text in
                 guard let self = self else { return }
-                let decryptedData: Data?
-                if let key = self.symmetricKey {
-                    decryptedData = decryptMessageToData(text, using: key)
-                } else {
-                    decryptedData = text.data(using: .utf8)
+                guard let key = self.symmetricKey else {
+                    print("[websocket] No pairing key loaded, dropping message")
+                    return
+                }
+                guard let data = decryptMessageToData(text, using: key), !data.isEmpty else { return }
+
+                guard let nonce = ReplayGuard.nonce(ofBase64: text),
+                      ReplayGuard.shared.firstSighting(of: nonce) else {
+                    print("[websocket] Dropping replayed message")
+                    return
                 }
 
-                guard let data = decryptedData, !data.isEmpty else { return }
-
-                if self.symmetricKey != nil {
-                    guard let nonce = ReplayGuard.nonce(ofBase64: text),
-                          ReplayGuard.shared.firstSighting(of: nonce) else {
-                        print("[websocket] Dropping replayed message")
-                        return
-                    }
-                }
-
-                self.lock.lock()
-                self.lastActivity[ObjectIdentifier(session)] = Date()
-                self.lock.unlock()
-                DispatchQueue.main.async {
-                    if AppState.shared.isConnectionWeak {
-                        AppState.shared.isConnectionWeak = false
-                    }
-                }
-
-                do {
-                    let message = try self.jsonDecoder.decode(Message.self, from: data)
-                    if message.type == .pong { return }
-                    if message.type == .status {
-                        // Pong / keepalive check
-                        if let dict = message.data.value as? [String: Any],
-                           (dict["type"] as? String) == "pong" {
-                            return
-                        }
-                    }
-
-                    DispatchQueue.main.async { self.handleMessage(message, session: session) }
-                } catch {
-                    print("[websocket] JSON decode failed: \(error)")
-                }
+                self.receive(data, from: session)
             },
             binary: { [weak self] session, _ in
                 self?.lock.lock()
@@ -274,9 +252,11 @@ class WebSocketServer: ObservableObject {
             },
             connected: { [weak self] session in
                 guard let self = self else { return }
+                Self.disableNagle(session.socket)
                 self.lock.lock()
                 let sessionId = ObjectIdentifier(session)
                 self.lastActivity[sessionId] = Date()
+                self.sessionAuth[sessionId] = (session, SessionAuth())
                 self.activeSessions.append(session)
                 let sessionCount = self.activeSessions.count
                 self.lock.unlock()
@@ -294,6 +274,9 @@ class WebSocketServer: ObservableObject {
                 guard let self = self else { return }
                 self.lock.lock()
                 self.activeSessions.removeAll(where: { $0 === session })
+                if self.sessionAuth[ObjectIdentifier(session)]?.session === session {
+                    self.sessionAuth.removeValue(forKey: ObjectIdentifier(session))
+                }
                 let sessionCount = self.activeSessions.count
                 let wasPrimary = (ObjectIdentifier(session) == self.primarySessionID)
                 if wasPrimary { self.primarySessionID = nil }
@@ -320,9 +303,13 @@ class WebSocketServer: ObservableObject {
     // MARK: - Crypto Helpers
     
     func loadOrGenerateSymmetricKey() {
-        if let savedKey = SecretValue.read("encryptionKey"),
-           let keyData = Data(base64Encoded: savedKey) {
-            symmetricKey = SymmetricKey(data: keyData)
+        if let savedKey = SecretValue.read("encryptionKey") {
+            if let keyData = pairingKeyData(savedKey) {
+                symmetricKey = SymmetricKey(data: keyData)
+            } else {
+                print("[websocket] Stored pairing key is malformed, reset the key to pair again")
+                symmetricKey = nil
+            }
         } else {
             let base64Key = generateSymmetricKey()
             SecretValue.write(base64Key, for: "encryptionKey")
@@ -333,6 +320,15 @@ class WebSocketServer: ObservableObject {
     }
 
     func resetSymmetricKey() {
+        lock.lock()
+        let sessions = activeSessions
+        lock.unlock()
+        DispatchQueue.global(qos: .utility).async { sessions.forEach { $0.socket.close() } }
+        BLECentralManager.shared.disconnect()
+        authenticatedDevices.removeAll()
+        clearOutbox()
+        SecretValue.remove("bleAuthToken")
+        UserDefaults.standard.removeObject(forKey: "bleAuthVersion")
         SecretValue.remove("encryptionKey")
         loadOrGenerateSymmetricKey()
     }
@@ -343,7 +339,8 @@ class WebSocketServer: ObservableObject {
     }
 
     func setEncryptionKey(base64Key: String) {
-        if let data = Data(base64Encoded: base64Key) {
+        clearOutbox()
+        if let data = pairingKeyData(base64Key) {
             symmetricKey = SymmetricKey(data: data)
         }
     }
@@ -402,4 +399,15 @@ class WebSocketServer: ObservableObject {
             }
         }
     }
+
+    // Swifter writes each frame as three send() calls and leaves Nagle on, so small frames such as
+    // acks and pongs wait for the phone's delayed ACK.
+    static func disableNagle(_ socket: Swifter.Socket) {
+        guard let fd = Mirror(reflecting: socket).children.first(where: { $0.label == "socketFileDescriptor" })?.value as? Int32 else {
+            return
+        }
+        var enabled: Int32 = 1
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &enabled, socklen_t(MemoryLayout<Int32>.size))
+    }
+
 }

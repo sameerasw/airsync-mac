@@ -12,13 +12,6 @@ extension WebSocketServer {
     
     // MARK: - Sending Helpers
 
-    func broadcast(message: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard primarySessionID != nil else { return }
-        activeSessions.forEach { $0.writeText(message) }
-    }
-
     @discardableResult
     func sendToFirstAvailable(message: String) -> Bool {
         return sendDataToFirstAvailable(Data(message.utf8))
@@ -32,14 +25,80 @@ extension WebSocketServer {
               let session = activeSessions.first(where: { ObjectIdentifier($0) == pId }) else {
             return false
         }
-        let key = symmetricKey
-        
-        if let key = key, let encrypted = encryptData(data, using: key) {
-            session.writeText(encrypted)
-        } else if let message = String(data: data, encoding: .utf8) {
-            session.writeText(message)
-        }
+        writeSealed(data, to: session)
         return true
+    }
+
+    @discardableResult
+    func sendTracked(_ json: Data, kind: Outbox.Kind) -> Bool {
+        let id = UUID()
+        let now = Date()
+        let payload = MessageEnvelope.stamp(json, id: id, ts: Int64(now.timeIntervalSince1970 * 1000))
+        var item = Outbox.Item(id: id.uuidString.lowercased(), kind: kind, payload: payload, createdAt: now)
+        if kind == .clipboard { TimingLog.shared.bindClipboard(envelopeId: item.id, size: payload.count) }
+
+        lock.lock()
+        defer { lock.unlock() }
+        let primary = activeSessions.first { ObjectIdentifier($0) == primarySessionID }
+        if let primary, outboxSession !== primary, outbox.add(item, now: now) { return true }
+        let verified = primaryIsAuthenticated()
+        let sent = sendDataToFirstAvailable(payload)
+        if sent, kind == .clipboard {
+            TimingLog.shared.sent(type: "clipboard", transport: "wifi", envelopeId: item.id, size: payload.count)
+        }
+        if sent {
+            if verified {
+                item.written = true
+                outbox.add(item, now: now)
+            }
+        } else if !BLECentralManager.shared.isAuthenticated {
+            outbox.add(item, now: now)
+        }
+        return sent
+    }
+
+    func flushOutbox(deviceId: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let primary = activeSessions.first(where: { ObjectIdentifier($0) == primarySessionID }),
+              outboxSession !== primary else { return }
+        outbox.bind(deviceId.isEmpty ? "legacy" : deviceId)
+        let verified = primaryIsAuthenticated()
+        for item in outbox.pending() {
+            writeSealed(item.payload, to: primary)
+            if item.kind == .clipboard {
+                TimingLog.shared.sent(type: "clipboard", transport: "wifi", envelopeId: item.id, size: item.payload.count)
+            }
+            if verified { outbox.markWritten(item.id) } else { outbox.remove(item.id) }
+        }
+        outboxSession = primary
+    }
+
+    func clearOutbox() {
+        lock.lock()
+        outbox.clear()
+        outboxSession = nil
+        lock.unlock()
+    }
+
+    func noteIncomingClipboard() {
+        lock.lock()
+        outbox.noteIncomingClipboard()
+        lock.unlock()
+    }
+
+    func writeSealed(_ data: Data, to session: WebSocketSession) {
+        lock.lock()
+        defer { lock.unlock() }
+        var data = MessageEnvelope.stamp(data)
+        if let next = nextSequence(for: session) {
+            data = MessageEnvelope.sequence(data, sid: next.sid, seq: next.seq)
+        }
+        guard let key = symmetricKey, let encrypted = encryptData(data, using: key) else {
+            print("[websocket] No pairing key loaded, not sending")
+            return
+        }
+        session.writeText(encrypted)
     }
 
     private func sendMessage(type: String, data: [String: Any]) {
@@ -50,7 +109,8 @@ extension WebSocketServer {
         
         do {
             let jsonData = try JSONSerialization.data(withJSONObject: messageDict, options: [])
-            let sent = sendDataToFirstAvailable(jsonData)
+            let tracked = type == "notificationAction" || type == "dismissNotification"
+            let sent = tracked ? sendTracked(jsonData, kind: .action) : sendDataToFirstAvailable(jsonData)
             if !sent && BLECentralManager.shared.isAuthenticated {
                 sendOverBLE(type: type, data: data)
             }
@@ -65,7 +125,9 @@ extension WebSocketServer {
         case "notificationAction":
             if let id = data["id"] as? String, let name = data["name"] as? String {
                 let text = data["text"] as? String ?? ""
-                let payload = "\(id)|\(name)|\(text)"
+                let payload = [id, name, text]
+                    .map { $0.replacingOccurrences(of: BLEConstants.delimiter, with: " ") }
+                    .joined(separator: BLEConstants.delimiter)
                 BLECentralManager.shared.writeChunked(characteristicUUID: BLEConstants.charNotificationAction, payload: payload)
             }
         case "mediaControl":
@@ -253,7 +315,7 @@ extension WebSocketServer {
     }
 
     func sendClipboardUpdate(_ message: String) {
-        let sent = sendToFirstAvailable(message: message)
+        let sent = sendTracked(Data(message.utf8), kind: .clipboard)
         if !sent && BLECentralManager.shared.isAuthenticated {
              // Extract text if possible or just send raw
              if let data = message.data(using: .utf8),
@@ -323,6 +385,10 @@ extension WebSocketServer {
 
     func sendMacStatusOverBLE() {
         sendLockStatus()
+        sendMacBatteryOverBLE()
+    }
+
+    func sendMacBatteryOverBLE() {
         let batteryLevel: Int
         let isCharging: Bool
         
@@ -334,7 +400,7 @@ extension WebSocketServer {
             isCharging = false
         }
         
-        let payload = "\(batteryLevel)|\(isCharging ? "1" : "0")"
+        let payload = [String(batteryLevel), isCharging ? "1" : "0"].joined(separator: BLEConstants.delimiter)
         if let data = payload.data(using: .utf8) {
             BLECentralManager.shared.write(characteristicUUID: BLEConstants.charMacBattery, data: data)
         }

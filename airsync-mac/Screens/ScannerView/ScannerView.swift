@@ -195,9 +195,7 @@ func generateQRText(ip: String?, port: UInt16?, name: String?, key: String) -> S
     guard let ip = ip, let port = port else {
         return nil
     }
-
-    let encodedName = name?.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "My Mac"
-    return "airsync://\(ip):\(port)?name=\(encodedName)?plus=\(AppState.shared.isPlus)?key=\(key)"
+    return PairingQR.text(format: PairingQR.current, ip: ip, port: port, name: name ?? "My Mac", isPlus: AppState.shared.isPlus, key: key)
 }
 
 #Preview {

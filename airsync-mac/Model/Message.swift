@@ -40,9 +40,37 @@ enum MessageType: String, Codable {
     // file browser
     case browseLs
     case browseData
+    // websocket authentication
+    case authHello
+    case authChallenge
+    case authResponse
+    case ack
+    case unknown
 }
 
-struct Message: Codable {
+struct Message: Decodable {
     let type: MessageType
+    let rawType: String
     let data: CodableValue
+    let v: Int?
+    let id: String?
+    let ts: Int64?
+    let sid: String?
+    let seq: Int64?
+
+    private enum CodingKeys: String, CodingKey {
+        case type, data, v, id, ts, sid, seq
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        rawType = try container.decode(String.self, forKey: .type)
+        type = MessageType(rawValue: rawType) ?? .unknown
+        data = try container.decode(CodableValue.self, forKey: .data)
+        v = try? container.decodeIfPresent(Int.self, forKey: .v)
+        id = try? container.decodeIfPresent(String.self, forKey: .id)
+        ts = try? container.decodeIfPresent(Int64.self, forKey: .ts)
+        sid = try? container.decodeIfPresent(String.self, forKey: .sid)
+        seq = try? container.decodeIfPresent(Int64.self, forKey: .seq)
+    }
 }

@@ -69,6 +69,7 @@
 		B99D64143059A9B3003D951A /* AirSync.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AirSync.entitlements; sourceTree = "<group>"; };
 		B99D64153059A9FC003D951A /* AirSyncWidgetExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AirSyncWidgetExtension.entitlements; sourceTree = "<group>"; };
 		B9E423822FBD914900526D40 /* scrcpy-server */ = {isa = PBXFileReference; lastKnownFileType = file; path = "scrcpy-server"; sourceTree = "<group>"; };
+		B9F4C1022F7A1C2000D1E501 /* AirSyncTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AirSyncTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -105,6 +106,24 @@
 			);
 			target = B99D63F73059A794003D951A /* AirSyncWidgetExtension */;
 		};
+		B9F4C1042F7A1C2000D1E501 /* Exceptions for "airsync-mac" folder in "AirSyncTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Core/BLE/BLECipher.swift,
+				Core/BLE/BLEConstants.swift,
+				Core/QuickConnect/PairingQR.swift,
+				Core/Util/CLI/StreamLineBuffer.swift,
+				Core/Util/Crypto/AuthProof.swift,
+				Core/Util/Crypto/CryptoUtil.swift,
+				Core/Util/TimingRecorder.swift,
+				Core/WebSocket/AnyDecodable.swift,
+				Core/WebSocket/MessageEnvelope.swift,
+				Core/WebSocket/Outbox.swift,
+				Core/WebSocket/SessionAuth.swift,
+				Model/Message.swift,
+			);
+			target = B9F4C1012F7A1C2000D1E501 /* AirSyncTests */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -120,6 +139,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				B933ED362E3BEC21007393CB /* Exceptions for "airsync-mac" folder in "AirSync" target */,
+				B9F4C1042F7A1C2000D1E501 /* Exceptions for "airsync-mac" folder in "AirSyncTests" target */,
 			);
 			path = "airsync-mac";
 			sourceTree = "<group>";
@@ -130,6 +150,11 @@
 				B99D640F3059A795003D951A /* Exceptions for "AirSyncWidget" folder in "AirSyncWidgetExtension" target */,
 			);
 			path = AirSyncWidget;
+			sourceTree = "<group>";
+		};
+		B9F4C1032F7A1C2000D1E501 /* AirSyncTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = AirSyncTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -169,6 +194,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B9F4C1062F7A1C2000D1E501 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -181,6 +213,7 @@
 				B9673B592E35A2A1006D284A /* airsync-mac */,
 				B99D63FD3059A794003D951A /* AirSyncWidget */,
 				A17000000000000000000006 /* AirSyncShareExtension */,
+				B9F4C1032F7A1C2000D1E501 /* AirSyncTests */,
 				B9D263192F60D97900628704 /* Frameworks */,
 				B9673B582E35A2A1006D284A /* Products */,
 				B99B04C52F641E1400FF3E2D /* AppIcon.icon */,
@@ -194,6 +227,7 @@
 				B9673B572E35A2A1006D284A /* AirSync.app */,
 				B99D63F83059A794003D951A /* AirSyncWidgetExtension.appex */,
 				A17000000000000000000004 /* AirSyncShareExtension.appex */,
+				B9F4C1022F7A1C2000D1E501 /* AirSyncTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -290,6 +324,28 @@
 			productReference = B99D63F83059A794003D951A /* AirSyncWidgetExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		B9F4C1012F7A1C2000D1E501 /* AirSyncTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B9F4C10B2F7A1C2000D1E501 /* Build configuration list for PBXNativeTarget "AirSyncTests" */;
+			buildPhases = (
+				B9F4C1052F7A1C2000D1E501 /* Sources */,
+				B9F4C1062F7A1C2000D1E501 /* Frameworks */,
+				B9F4C1072F7A1C2000D1E501 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				B9F4C1032F7A1C2000D1E501 /* AirSyncTests */,
+			);
+			name = AirSyncTests;
+			packageProductDependencies = (
+			);
+			productName = AirSyncTests;
+			productReference = B9F4C1022F7A1C2000D1E501 /* AirSyncTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -307,6 +363,9 @@
 						CreatedOnToolsVersion = 26.0;
 					};
 					B99D63F73059A794003D951A = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					B9F4C1012F7A1C2000D1E501 = {
 						CreatedOnToolsVersion = 27.0;
 					};
 				};
@@ -340,6 +399,7 @@
 				B9673B562E35A2A1006D284A /* AirSync */,
 				B99D63F73059A794003D951A /* AirSyncWidgetExtension */,
 				A17000000000000000000008 /* AirSyncShareExtension */,
+				B9F4C1012F7A1C2000D1E501 /* AirSyncTests */,
 			);
 		};
 /* End PBXProject section */
@@ -368,6 +428,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B9F4C1072F7A1C2000D1E501 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -386,6 +453,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B99D63F43059A794003D951A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B9F4C1052F7A1C2000D1E501 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -980,6 +1054,55 @@
 			};
 			name = "Self Compiled";
 		};
+		B9F4C1082F7A1C2000D1E501 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = WCB4HTANA6;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "sameerasw.airsync-mac.tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		B9F4C1092F7A1C2000D1E501 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = WCB4HTANA6;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "sameerasw.airsync-mac.tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		B9F4C10A2F7A1C2000D1E501 /* Self Compiled */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = WCB4HTANA6;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "sameerasw.airsync-mac.tests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = "Self Compiled";
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1019,6 +1142,16 @@
 				B99D640B3059A795003D951A /* Debug */,
 				B99D640C3059A795003D951A /* Release */,
 				B99D640D3059A795003D951A /* Self Compiled */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B9F4C10B2F7A1C2000D1E501 /* Build configuration list for PBXNativeTarget "AirSyncTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B9F4C1082F7A1C2000D1E501 /* Debug */,
+				B9F4C1092F7A1C2000D1E501 /* Release */,
+				B9F4C10A2F7A1C2000D1E501 /* Self Compiled */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
