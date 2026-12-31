@@ -28,6 +28,7 @@ public class NearbyConnection{
 	public let id:String
 	internal var lastError:Error?
 	private var connectionClosed:Bool=false
+	internal var isClosed:Bool { connectionClosed }
 	
 	// UKEY2-related state
 	internal var publicKey:ECPublicKey?
