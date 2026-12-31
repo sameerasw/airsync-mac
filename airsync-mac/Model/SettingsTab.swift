@@ -12,6 +12,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case sync = "sync"
     case notifications = "notifications"
     case mirroring = "mirroring"
+    case samsungPhoneLink = "samsung_phone_link"
     case quickShare = "quick_share"
     case menubar = "menubar"
     case appleIntelligence = "apple_intelligence"
@@ -31,6 +32,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return L("settings.notifications")
         case .mirroring:
             return L("settings.mirroring")
+        case .samsungPhoneLink:
+            return "Samsung Phone Link"
         case .quickShare:
             return L("settings.quickshare")
         case .menubar:
@@ -56,6 +59,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
             return "bell"
         case .mirroring:
             return "apps.iphone.badge.plus"
+        case .samsungPhoneLink:
+            return "laptopcomputer.and.iphone"
         case .quickShare:
             return "laptopcomputer.and.arrow.down"
         case .menubar:

@@ -9,6 +9,7 @@ import SwiftUI
 
 struct AppContentView: View {
     @ObservedObject var appState = AppState.shared
+    @ObservedObject var phoneLink = PhoneLinkManager.shared
     @State private var showAboutSheet = false
     @State private var showHelpSheet = false
     @AppStorage("notificationStacks") private var notificationStacks = true
@@ -16,8 +17,8 @@ struct AppContentView: View {
 
     var body: some View {
         TabView(selection: $appState.selectedTab) {
-            // QR Scanner Tab (only when device is NOT connected)
-            if appState.device == nil {
+            // QR Scanner Tab (only when neither AirSync device nor Phone Link is connected)
+            if appState.device == nil && !phoneLink.isRunning {
                 ScannerView()
                     .tabItem {
                         Image(systemName: "iphone.motion")
@@ -43,8 +44,8 @@ struct AppContentView: View {
                     }
             }
 
-            // Notifications Tab (only when device connected)
-            if appState.device != nil {
+            // Notifications Tab (when AirSync device or Phone Link is connected)
+            if appState.device != nil || phoneLink.isRunning {
                 NotificationView()
                     .tabItem {
                         Image(systemName: "bell.badge")
@@ -73,6 +74,32 @@ struct AppContentView: View {
                             }
                         }
                     }
+
+                if phoneLink.isRunning {
+                    PhoneLinkMessagesView()
+                        .tabItem {
+                            Image(systemName: "message.fill")
+                        }
+                        .tag(TabIdentifier.messages)
+
+                    PhoneLinkCallsView()
+                        .tabItem {
+                            Image(systemName: "phone.fill")
+                        }
+                        .tag(TabIdentifier.calls)
+
+                    PhoneLinkContactsView()
+                        .tabItem {
+                            Image(systemName: "person.crop.circle")
+                        }
+                        .tag(TabIdentifier.contacts)
+
+                    PhoneLinkPhotosView()
+                        .tabItem {
+                            Image(systemName: "photo.on.rectangle")
+                        }
+                        .tag(TabIdentifier.photos)
+                }
 
                 // Apps Tab
                 AppsView()

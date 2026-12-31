@@ -22,6 +22,12 @@ enum AppShortcutActions {
 
     static func mirrorPrimary() {
         let appState = AppState.shared
+        if appState.shouldUsePhoneLinkMirroring {
+            Task { @MainActor in
+                PhoneLinkManager.shared.mirrorPhoneScreen()
+            }
+            return
+        }
         guard let device = appState.device, appState.adbConnected else { return }
         if appState.useNativeMirroringByDefault {
             appState.isNativeMirroring = true
@@ -32,6 +38,12 @@ enum AppShortcutActions {
 
     static func mirrorAlternate() {
         let appState = AppState.shared
+        if appState.shouldUsePhoneLinkMirroring {
+            Task { @MainActor in
+                PhoneLinkManager.shared.mirrorPhoneScreen()
+            }
+            return
+        }
         guard let device = appState.device, appState.adbConnected else { return }
         if appState.useNativeMirroringByDefault {
             ADBConnector.startScrcpy(ip: device.ipAddress, port: UInt16(appState.adbPort), deviceName: device.name)

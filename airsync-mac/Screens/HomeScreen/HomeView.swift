@@ -10,6 +10,7 @@ import AppKit
 
 struct HomeView: View {
     @ObservedObject var appState = AppState.shared
+    @ObservedObject var phoneLink = PhoneLinkManager.shared
     @State private var targetOpacity: Double = 0
     @AppStorage("hasPairedDeviceOnce") private var hasPairedDeviceOnce: Bool = false
     @State var showOnboarding = false
@@ -28,7 +29,7 @@ struct HomeView: View {
                 ZStack {
                     if appState.selectedTab == .settings {
                         SettingsSidebarView()
-                    } else if appState.device == nil {
+                    } else if appState.device == nil && !phoneLink.isRunning {
                         QRScannerSidebarView()
                     } else {
                         SidebarView()

@@ -34,12 +34,16 @@ private struct RecentAppIconView: View {
     var body: some View {
         Button {
             appState.trackAppUse(app) // Move to front
-            ADBConnector.startScrcpy(
-                ip: appState.device?.ipAddress ?? "",
-                port: appState.adbPort,
-                deviceName: appState.device?.name ?? "My Phone",
-                package: app.packageName
-            )
+            if appState.shouldUsePhoneLinkMirroring {
+                PhoneLinkManager.shared.mirrorApp(packageName: app.packageName)
+            } else {
+                ADBConnector.startScrcpy(
+                    ip: appState.device?.ipAddress ?? "",
+                    port: appState.adbPort,
+                    deviceName: appState.device?.name ?? "My Phone",
+                    package: app.packageName
+                )
+            }
         } label: {
             ZStack {
                 if let iconPath = app.iconUrl, let image = Image(filePath: iconPath) {

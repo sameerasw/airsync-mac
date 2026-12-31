@@ -56,18 +56,22 @@ class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         }
         // Handle view action
         else if response.actionIdentifier == "VIEW_ACTION" {
-            if let package = userInfo["package"] as? String,
-               let ip = AppState.shared.device?.ipAddress,
-               let name = AppState.shared.device?.name {
-
-                ADBConnector.startScrcpy(
-                    ip: ip,
-                    port: AppState.shared.adbPort,
-                    deviceName: name,
-                    package: package
-                )
-            } else {
-                print("[notification-delegate] Missing device details or package for scrcpy.")
+            if let package = userInfo["package"] as? String {
+                Task { @MainActor in
+                    if AppState.shared.shouldUsePhoneLinkMirroring {
+                        PhoneLinkManager.shared.mirrorApp(packageName: package)
+                    } else if let ip = AppState.shared.device?.ipAddress,
+                              let name = AppState.shared.device?.name {
+                        ADBConnector.startScrcpy(
+                            ip: ip,
+                            port: AppState.shared.adbPort,
+                            deviceName: name,
+                            package: package
+                        )
+                    } else {
+                        print("[notification-delegate] Missing device details or package for scrcpy.")
+                    }
+                }
             }
         }
         // Handle body tap (user clicked the notification itself, not an action button)

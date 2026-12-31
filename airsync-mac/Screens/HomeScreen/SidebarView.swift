@@ -60,7 +60,36 @@ struct SidebarView: View {
         .frame(minWidth: 250, minHeight: 400)
         .safeAreaInset(edge: .bottom) {
 
-            if appState.adbConnected {
+            if appState.shouldUsePhoneLinkMirroring {
+                HStack(spacing: 12) {
+                    Menu {
+                        Button("Mirror via Phone Link") {
+                            launchSamsungPhoneLinkMirror()
+                        }
+                        .appShortcut(AppShortcuts.mirrorPrimary, appState: appState)
+
+                        Button("Samsung Phone Link Settings…") {
+                            appState.selectedSettingsTab = .samsungPhoneLink
+                            appState.selectedTab = .settings
+                        }
+                    } label: {
+                        Label(
+                            PhoneLinkManager.shared.canMirror ? "Mirror" : "Phone Link",
+                            systemImage: "apps.iphone"
+                        )
+                    } primaryAction: {
+                        launchSamsungPhoneLinkMirror()
+                    }
+                    .menuStyle(.button)
+                    .controlSize(.large)
+                    .glassButtonIfAvailable()
+                    .transition(.identity)
+                    .appShortcut(AppShortcuts.mirrorPrimary, appState: appState)
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 12)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            } else if appState.adbConnected {
                 HStack(spacing: 12) {
                     Menu {
                         // 1. Default mirror action
@@ -218,6 +247,19 @@ struct SidebarView: View {
         }
         .onChange(of: appState.selectedTab) { _, _ in
             WhatsNewTourManager.shared.evaluateActiveItem()
+        }
+    }
+
+    private func launchSamsungPhoneLinkMirror() {
+        let phoneLink = PhoneLinkManager.shared
+        if phoneLink.canMirror {
+            phoneLink.mirrorPhoneScreen()
+        } else {
+            if !phoneLink.isRunning {
+                phoneLink.start()
+            }
+            appState.selectedSettingsTab = .samsungPhoneLink
+            appState.selectedTab = .settings
         }
     }
 }

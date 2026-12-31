@@ -14,6 +14,8 @@ struct SettingsView: View {
                 NotificationsSettingsView()
             case .mirroring:
                 MirroringSettingsView()
+            case .samsungPhoneLink:
+                SamsungPhoneLinkSettingsView()
             case .quickShare:
                 QuickShareSettingsView()
             case .menubar:
