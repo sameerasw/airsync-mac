@@ -417,8 +417,15 @@ public class InboundNearbyConnection: NearbyConnection{
 	}
 
 	private func finishAccepting(handles:[Int64:FileHandle], failure:Error?){
-		if isClosed{
-			handles.values.forEach { try? $0.close() }
+		// A close from the phone's side only sets the state, not isClosed.
+		if isClosed || currentState == .disconnected{
+			// The cleanup on closure ran before these files were marked as created.
+			for (id, handle) in handles{
+				try? handle.close()
+				if let url=transferredFiles[id]?.destinationURL{
+					try? FileManager.default.removeItem(at: url)
+				}
+			}
 			return
 		}
 		// Created files count as created, so a failure removes them as before.
