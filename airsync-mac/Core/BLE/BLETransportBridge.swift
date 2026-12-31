@@ -6,21 +6,31 @@ import UserNotifications
 class BLETransportBridge {
     static let shared = BLETransportBridge()
     
-    func handleIncoming(uuid: CBUUID, payload: String) {
+    func handleIncoming(uuid: CBUUID, payload: String, sealed: Bool = false, traceKey: String? = nil) {
         let components = payload.components(separatedBy: BLEConstants.delimiter)
-        
+        let size = payload.utf8.count
+
         switch uuid {
         case BLEConstants.charNotificationData:
-            handleNotification(components)
+            TimingLog.shared.event("t2", type: "notification", direction: "phone_to_mac", transport: "ble", bleKey: traceKey, size: size)
+            handleNotification(components, sealed: sealed, traceKey: traceKey)
         case BLEConstants.charMediaState:
             handleMediaState(components)
         case BLEConstants.charClipboardDataNotify:
-            handleClipboard(payload)
+            TimingLog.shared.event("t2", type: "clipboard", direction: "phone_to_mac", transport: "ble", bleKey: traceKey, size: size)
+            handleClipboard(payload, traceKey: traceKey)
         case BLEConstants.charDeviceName:
             handleDeviceName(payload)
         case BLEConstants.charNotificationDismissNotify:
             handleNotificationDismiss(payload)
         case BLEConstants.charMacControl:
+            if sealed, let reply = ClockProbe.parseReply(payload) {
+                let t4 = Int64(Date().timeIntervalSince1970 * 1000)
+                if let sample = ClockOffset.compute(t1: reply.t1, t2: reply.t2, t3: reply.t3, t4: t4) {
+                    TimingLog.shared.clock(offsetMs: sample.offsetMs, rttMs: sample.rttMs, transport: "ble")
+                }
+                return
+            }
             handleMacControl(payload)
         default:
             break
@@ -88,7 +98,7 @@ class BLETransportBridge {
         }
     }
     
-    private func handleNotification(_ components: [String]) {
+    private func handleNotification(_ components: [String], sealed: Bool, traceKey: String?) {
         let pkg: String
         let appName: String
         let title: String
@@ -108,11 +118,13 @@ class BLETransportBridge {
             return
         }
         
+        let nid = sealed && components.count >= 5 && !components[4].isEmpty ? components[4] : UUID().uuidString
+        if let traceKey { TimingLog.shared.bindNotification(nid, bleKey: traceKey) }
         let notif = Notification(
             title: title,
             body: text,
             app: appName,
-            nid: UUID().uuidString,
+            nid: nid,
             package: pkg,
             priority: "",
             actions: []
@@ -155,7 +167,7 @@ class BLETransportBridge {
         }
     }
     
-    private func handleClipboard(_ text: String) {
+    private func handleClipboard(_ text: String, traceKey: String? = nil) {
         print("[ble] Received clipboard update (\(text.count) chars)")
         DispatchQueue.main.async {
             // Update clipboard if sync enabled
@@ -163,6 +175,7 @@ class BLETransportBridge {
                 // Same handling as the Wi-Fi path (sensitive handling, link notification, no echo
                 // back to the phone) instead of writing the general pasteboard directly.
                 AppState.shared.updateClipboardFromAndroid(text)
+                TimingLog.shared.event("t3_written", type: "clipboard", direction: "phone_to_mac", transport: "ble", bleKey: traceKey)
             }
         }
     }

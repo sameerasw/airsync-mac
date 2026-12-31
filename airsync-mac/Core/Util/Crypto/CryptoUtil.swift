@@ -14,6 +14,11 @@ func generateSymmetricKey() -> String {
     return keyData.base64EncodedString()
 }
 
+func pairingKeyData(_ base64: String) -> Data? {
+    guard let data = Data(base64Encoded: base64), data.count == 32 else { return nil }
+    return data
+}
+
 func encryptMessage(_ message: String, using key: SymmetricKey) -> String? {
     return encryptData(Data(message.utf8), using: key)
 }
