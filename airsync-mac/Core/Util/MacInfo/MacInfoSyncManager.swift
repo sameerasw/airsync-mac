@@ -164,6 +164,7 @@ class MacInfoSyncManager: ObservableObject {
     private func nothingPlaying() {
         lastSentInfo = nil
         lastSentArtworkHash = nil
+        artworkBase64 = ""
         lastSentElapsed = 0
         lastSentAt = .distantPast
         isPlaying = false
