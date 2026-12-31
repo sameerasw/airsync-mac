@@ -1295,6 +1295,12 @@ class AppState: ObservableObject {
     }
 
     func sendCallAction(_ eventId: String, action: String) {
+        if eventId.hasPrefix("pl_call_") {
+            Task { @MainActor in
+                PhoneLinkManager.shared.handleCallActionFromAirSync(eventId, action: action)
+            }
+            return
+        }
         WebSocketServer.shared.sendCallAction(eventId: eventId, action: action)
     }
 

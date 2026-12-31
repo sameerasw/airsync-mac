@@ -114,8 +114,8 @@ struct CallWindowView: View {
                     }
                 }
 
-                // Action buttons (only show when ringing/offhook AND companion device is active AND is an AirSync+ subscriber)
-                if showActionButtons && appState.device != nil && appState.isPlus {
+                // Action buttons (only show when ringing/offhook AND companion device is active AND is an AirSync+ subscriber, or Phone Link call)
+                if showActionButtons && ((appState.device != nil && appState.isPlus) || callEvent.eventId.hasPrefix("pl_call_")) {
                     HStack(spacing: 16) {
 
                         if callEvent.direction == .incoming {

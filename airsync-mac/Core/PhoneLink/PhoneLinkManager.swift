@@ -38,8 +38,7 @@ final class PhoneLinkManager: ObservableObject {
     }
 
     private var mirrorWindows: MirrorWindows?
-    private var incomingCallPanel: NSPanel?
-    private var callWindow: NSPanel?
+    private var activeCallSyncTimer: Timer?
 
     private static let autoConnectKey = "phoneLinkAutoConnect"
     private static let hasSignedInKey = "phoneLinkHasSignedIn"
@@ -164,11 +163,11 @@ final class PhoneLinkManager: ObservableObject {
             self?.screenMirroring.launch(target)
         }
 
-        callControl.presentPopup = { [weak self] shown in
-            self?.showIncomingCallPanel(shown)
+        callControl.presentPopup = { [weak self] _ in
+            self?.syncActiveCallToAppState()
         }
-        callControl.presentCallWindow = { [weak self] shown in
-            self?.showCallWindow(shown)
+        callControl.presentCallWindow = { [weak self] _ in
+            self?.syncActiveCallToAppState()
         }
         callControl.canMessage = { [weak self] in
             self?.messages.isGated == false
@@ -288,6 +287,7 @@ final class PhoneLinkManager: ObservableObject {
         case .calling:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                 self?.syncCallEventsToAppState()
+                self?.syncActiveCallToAppState()
             }
         case .notifications:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
@@ -391,76 +391,76 @@ final class PhoneLinkManager: ObservableObject {
         )
     }
 
-    // MARK: - Call Control Windows
+    // MARK: - AirSync Native Call Window Sync
 
-    private func showIncomingCallPanel(_ shown: Bool) {
-        guard shown else {
-            incomingCallPanel?.orderOut(nil)
+    func syncActiveCallToAppState() {
+        guard let active = callControl.calls.first else {
+            activeCallSyncTimer?.invalidate()
+            activeCallSyncTimer = nil
+            if AppState.shared.activeCall?.eventId.hasPrefix("pl_call_") == true {
+                AppState.shared.activeCall = nil
+            }
             return
         }
-        let panel = incomingCallPanel ?? makeIncomingCallPanel()
-        incomingCallPanel = panel
-        if let screen = NSScreen.main ?? NSScreen.screens.first {
-            let visible = screen.visibleFrame
-            let size = panel.frame.size
-            panel.setFrameOrigin(NSPoint(x: visible.maxX - size.width - 12, y: visible.maxY - size.height - 12))
+
+        let direction: CallDirection = active.incoming ? .incoming : .outgoing
+        let state: CallState
+        switch active.status {
+        case .incoming:
+            state = .ringing
+        case .dialing:
+            state = .offhook
+        case .talking, .held:
+            state = .accepted
         }
-        panel.orderFrontRegardless()
-    }
 
-    private func makeIncomingCallPanel() -> NSPanel {
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 376, height: 180),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: true
+        let mapped = CallEvent(
+            eventId: "pl_call_\(active.id)",
+            contactName: active.name ?? (active.number.isEmpty ? "Unknown" : active.number),
+            number: active.number,
+            normalizedNumber: active.number,
+            direction: direction,
+            state: state,
+            timestamp: Int64(Date().timeIntervalSince1970 * 1000),
+            deviceId: controller.phone?.id ?? "phonelink",
+            contactPhoto: nil
         )
-        let root = IncomingCallView()
-            .environment(callControl)
-            .environment(controller)
-        let host = NSHostingController(rootView: root)
-        host.sizingOptions = [.preferredContentSize]
-        panel.contentViewController = host
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.title = "Incoming Call"
-        return panel
+        AppState.shared.activeCall = mapped
+        AppState.shared.lastCallProgressReceived = Date()
+
+        if activeCallSyncTimer == nil {
+            activeCallSyncTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if self.callControl.calls.isEmpty {
+                        self.activeCallSyncTimer?.invalidate()
+                        self.activeCallSyncTimer = nil
+                    } else if AppState.shared.activeCall?.eventId.hasPrefix("pl_call_") == true {
+                        AppState.shared.lastCallProgressReceived = Date()
+                    }
+                }
+            }
+        }
     }
 
-    private func showCallWindow(_ shown: Bool) {
-        guard shown else {
-            callWindow?.orderOut(nil)
+    func handleCallActionFromAirSync(_ eventId: String, action: String) {
+        let idStr = eventId.replacingOccurrences(of: "pl_call_", with: "")
+        guard let callId = UInt64(idStr),
+              let call = callControl.calls.first(where: { $0.id == callId }) ?? callControl.calls.first else {
             return
         }
-        let panel = callWindow ?? makeCallWindow()
-        callWindow = panel
-        panel.orderFrontRegardless()
-    }
-
-    private func makeCallWindow() -> NSPanel {
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 300),
-            styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow],
-            backing: .buffered,
-            defer: true
-        )
-        let root = PhoneLinkCallWindowView()
-            .environment(callControl)
-        let host = NSHostingController(rootView: root)
-        host.sizingOptions = [.preferredContentSize]
-        panel.contentViewController = host
-        panel.title = "Phone Call"
-        panel.isFloatingPanel = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.center()
-        return panel
+        Task {
+            switch action {
+            case "accept":
+                await callControl.answer(call)
+            case "decline":
+                await callControl.decline(call)
+            case "end":
+                await callControl.end(call)
+            default:
+                break
+            }
+        }
     }
 
     // MARK: - Helpers
