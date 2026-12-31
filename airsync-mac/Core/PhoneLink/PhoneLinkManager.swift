@@ -38,6 +38,8 @@ final class PhoneLinkManager: ObservableObject {
     }
 
     private var mirrorWindows: MirrorWindows?
+    private var incomingCallPanel: NSPanel?
+    private var callWindow: NSPanel?
 
     private static let autoConnectKey = "phoneLinkAutoConnect"
     private static let hasSignedInKey = "phoneLinkHasSignedIn"
@@ -160,6 +162,21 @@ final class PhoneLinkManager: ObservableObject {
         }
         phoneApps.launcher = { [weak self] target in
             self?.screenMirroring.launch(target)
+        }
+
+        callControl.presentPopup = { [weak self] shown in
+            self?.showIncomingCallPanel(shown)
+        }
+        callControl.presentCallWindow = { [weak self] shown in
+            self?.showCallWindow(shown)
+        }
+        callControl.canMessage = { [weak self] in
+            self?.messages.isGated == false
+        }
+        navigator.presentBluetoothSettings = {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") {
+                NSWorkspace.shared.open(url)
+            }
         }
 
         hub.onStart { [weak self] in
@@ -372,6 +389,78 @@ final class PhoneLinkManager: ObservableObject {
             isPaired: true,
             music: musicInfo
         )
+    }
+
+    // MARK: - Call Control Windows
+
+    private func showIncomingCallPanel(_ shown: Bool) {
+        guard shown else {
+            incomingCallPanel?.orderOut(nil)
+            return
+        }
+        let panel = incomingCallPanel ?? makeIncomingCallPanel()
+        incomingCallPanel = panel
+        if let screen = NSScreen.main ?? NSScreen.screens.first {
+            let visible = screen.visibleFrame
+            let size = panel.frame.size
+            panel.setFrameOrigin(NSPoint(x: visible.maxX - size.width - 12, y: visible.maxY - size.height - 12))
+        }
+        panel.orderFrontRegardless()
+    }
+
+    private func makeIncomingCallPanel() -> NSPanel {
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 376, height: 180),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
+        let root = IncomingCallView()
+            .environment(callControl)
+            .environment(controller)
+        let host = NSHostingController(rootView: root)
+        host.sizingOptions = [.preferredContentSize]
+        panel.contentViewController = host
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.title = "Incoming Call"
+        return panel
+    }
+
+    private func showCallWindow(_ shown: Bool) {
+        guard shown else {
+            callWindow?.orderOut(nil)
+            return
+        }
+        let panel = callWindow ?? makeCallWindow()
+        callWindow = panel
+        panel.orderFrontRegardless()
+    }
+
+    private func makeCallWindow() -> NSPanel {
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 300),
+            styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow],
+            backing: .buffered,
+            defer: true
+        )
+        let root = PhoneLinkCallWindowView()
+            .environment(callControl)
+        let host = NSHostingController(rootView: root)
+        host.sizingOptions = [.preferredContentSize]
+        panel.contentViewController = host
+        panel.title = "Phone Call"
+        panel.isFloatingPanel = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.center()
+        return panel
     }
 
     // MARK: - Helpers

@@ -22,6 +22,7 @@ struct SamsungPhoneLinkSettingsView: View {
 
                 accountCard(controller: controller)
                 devicesCard(controller: controller)
+                callsCard
                 mirroringCard(controller: controller)
             }
             .padding()
@@ -237,6 +238,58 @@ struct SamsungPhoneLinkSettingsView: View {
                         .disabled(isMarkedSamsung && !isExplicit)
                     }
                 }
+            }
+        }
+        .padding()
+        .glassBoxIfAvailable(radius: 18)
+    }
+
+    // MARK: - Calls & Bluetooth Card
+
+    @ViewBuilder
+    private var callsCard: some View {
+        let settings = phoneLink.settings
+        let callControl = phoneLink.callControl
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Calls & Bluetooth", systemImage: "phone.connection")
+                    .font(.headline)
+                Spacer()
+                if callControl.isEnabled {
+                    Text(callControl.statusText)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            if let history = settings.callingState, history.access != .unsupported {
+                SettingsToggleView(
+                    name: "Show call history on this Mac",
+                    icon: "clock.arrow.circlepath",
+                    isOn: Binding(
+                        get: { settings.showsCallHistory },
+                        set: { settings.showsCallHistory = $0 }
+                    )
+                )
+
+                SettingsToggleView(
+                    name: "Make and answer calls on this Mac (Bluetooth)",
+                    icon: "phone.fill",
+                    isOn: Binding(
+                        get: { callControl.isEnabled },
+                        set: { callControl.setEnabled($0) }
+                    )
+                )
+                .disabled(!history.pcConsent || !callControl.isOffered)
+
+                if callControl.isEnabled, let notice = callControl.connectionNotice {
+                    CallControlNoticeView(notice: notice)
+                        .environment(callControl)
+                }
+            } else {
+                Text("Connect your Samsung phone via Phone Link to enable call history and Bluetooth calling.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
             }
         }
         .padding()
