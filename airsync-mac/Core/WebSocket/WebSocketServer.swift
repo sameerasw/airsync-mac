@@ -19,14 +19,14 @@ class WebSocketServer: ObservableObject {
     internal var activeSessions: [WebSocketSession] = []
     internal var primarySessionID: ObjectIdentifier?
     internal var pingTimer: Timer?
-    internal let pingInterval: TimeInterval = 4.5
+    internal let pingInterval: TimeInterval = 25.0
     internal var lastActivity: [ObjectIdentifier: Date] = [:]
     internal var sessionAuth: [ObjectIdentifier: (session: WebSocketSession, auth: SessionAuth)] = [:]
     internal let authenticatedDevices = AuthenticatedDevices()
     internal var outbox = Outbox()
     internal var recentIds = RecentIds()
     internal weak var outboxSession: WebSocketSession?
-    internal let activityTimeout: TimeInterval = 20.0
+    internal let activityTimeout: TimeInterval = 75.0
     
     /// Numeric IP of the connected phone's WebSocket session (the real socket peer, not the IP the
     /// phone reports about itself, which can be a VPN address).
