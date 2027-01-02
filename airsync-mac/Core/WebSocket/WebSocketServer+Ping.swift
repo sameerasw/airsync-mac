@@ -20,7 +20,7 @@ extension WebSocketServer {
             let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
                 self?.performPing()
             }
-            timer.tolerance = 0.5
+            timer.tolerance = 2.0
             self.lock.lock()
             self.pingTimer = timer
             self.lock.unlock()
@@ -68,7 +68,7 @@ extension WebSocketServer {
             
             let isPrimary = (sessionId == primary)
             if isPrimary && !isStale {
-                let isWeak = timeSinceLastActivity > 12
+                let isWeak = timeSinceLastActivity > 45
                 DispatchQueue.main.async {
                     if AppState.shared.isConnectionWeak != isWeak {
                         AppState.shared.isConnectionWeak = isWeak
