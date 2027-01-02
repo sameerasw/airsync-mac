@@ -191,7 +191,7 @@ public protocol ShareExtensionDelegate:AnyObject{
 @MainActor
 public class NearbyConnectionManager : NSObject, NetServiceDelegate, InboundNearbyConnectionDelegate, OutboundNearbyConnectionDelegate{
 	
-	private var tcpListener:NWListener;
+	private var tcpListener:NWListener?
 	public let endpointID:[UInt8]=generateEndpointID()
 	private var mdnsService:NetService?
 	private var activeConnections:[String:InboundNearbyConnection]=[:]
@@ -212,32 +212,60 @@ public class NearbyConnectionManager : NSObject, NetServiceDelegate, InboundNear
 	public static let shared=NearbyConnectionManager()
 	
 	override init() {
-		tcpListener=try! NWListener(using: NWParameters(tls: .none))
 		super.init()
 	}
 	
 	public func becomeVisible(){
+		guard tcpListener == nil else { return }
 		startTCPListener()
 	}
 	
+	public func stopVisibility(){
+		mdnsService?.stop()
+		mdnsService?.delegate = nil
+		mdnsService = nil
+		tcpListener?.stateUpdateHandler = nil
+		tcpListener?.newConnectionHandler = nil
+		tcpListener?.cancel()
+		tcpListener = nil
+	}
+	
 	private func startTCPListener(){
-		tcpListener.stateUpdateHandler={ [weak self] (state:NWListener.State) in
-			if case .ready = state {
+		guard let listener = try? NWListener(using: NWParameters(tls: .none)) else {
+			print("[nearby] Failed to create TCP listener")
+			return
+		}
+		tcpListener = listener
+		listener.stateUpdateHandler={ [weak self] (state:NWListener.State) in
+			switch state {
+			case .ready:
 				Task { @MainActor in
-					self?.initMDNS()
+					guard let self, self.tcpListener === listener else { return }
+					self.initMDNS()
 				}
+			case .failed:
+				Task { @MainActor in
+					guard let self, self.tcpListener === listener else { return }
+					self.stopVisibility()
+				}
+			default:
+				break
 			}
 		}
-		tcpListener.newConnectionHandler={ [weak self] (connection:NWConnection) in
+		listener.newConnectionHandler={ [weak self] (connection:NWConnection) in
 			Task { @MainActor in
+				guard let self, self.tcpListener === listener else {
+					connection.cancel()
+					return
+				}
 				let id=UUID().uuidString
 				let conn=InboundNearbyConnection(connection: connection, id: id)
-				self?.activeConnections[id]=conn
+				self.activeConnections[id]=conn
 				conn.delegate=self
 				conn.start()
 			}
 		}
-		tcpListener.start(queue: .global(qos: .utility))
+		listener.start(queue: .global(qos: .utility))
 	}
 	
 	private static func generateEndpointID()->[UInt8]{
@@ -260,7 +288,10 @@ public class NearbyConnectionManager : NSObject, NetServiceDelegate, InboundNear
 		let macName = AppState.shared.myDevice?.name ?? Host.current().localizedName ?? "Mac"
 		let endpointInfo=EndpointInfo(name: macName, deviceType: .computer)
 		
-		let port:Int32=Int32(tcpListener.port!.rawValue)
+		guard let portValue = tcpListener?.port?.rawValue else { return }
+		let port:Int32=Int32(portValue)
+		mdnsService?.stop()
+		mdnsService?.delegate = nil
 		mdnsService=NetService(domain: "", type: "_FC9F5ED42C8A._tcp.", name: name, port: port)
 		mdnsService?.delegate=self
 		mdnsService?.setTXTRecord(NetService.data(fromTXTRecord: [
