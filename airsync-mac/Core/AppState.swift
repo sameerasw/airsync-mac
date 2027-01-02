@@ -808,6 +808,12 @@ class AppState: ObservableObject {
     @Published var quickShareEnabled: Bool {
         didSet {
             UserDefaults.standard.set(quickShareEnabled, forKey: "quickShareEnabled")
+            let enabled = quickShareEnabled
+            Task { @MainActor in
+                if QuickShareManager.shared.isEnabled != enabled {
+                    QuickShareManager.shared.isEnabled = enabled
+                }
+            }
         }
     }
 

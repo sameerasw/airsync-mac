@@ -17,7 +17,7 @@ struct QuickShareTransferInfo {
 @MainActor
 public class QuickShareManager: NSObject, ObservableObject, MainAppDelegate, ShareExtensionDelegate {
     public static let shared = QuickShareManager()
-    @Published public var isEnabled: Bool = UserDefaults.standard.bool(forKey: "quickShareEnabled") {
+    @Published public var isEnabled: Bool = UserDefaults.standard.object(forKey: "quickShareEnabled") == nil ? true : UserDefaults.standard.bool(forKey: "quickShareEnabled") {
         didSet {
             UserDefaults.standard.set(isEnabled, forKey: "quickShareEnabled")
             if isEnabled {
@@ -84,9 +84,9 @@ public class QuickShareManager: NSObject, ObservableObject, MainAppDelegate, Sha
     }
     
     public func stopService() {
+        guard isRunning else { return }
         isRunning = false
-        // Currently NearbyConnectionManager doesn't have a stopVisibility, 
-        // but we can at least stop discovery and incoming handles
+        NearbyConnectionManager.shared.stopVisibility()
         print("[quickshare] Service stopped")
     }
     
